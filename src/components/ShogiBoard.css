@@ -2,8 +2,8 @@
   --shogi-coord-size: clamp(18px, 2.4vh, 24px);
   --shogi-board-height: clamp(
     280px,
-    min(calc(100dvh - 148px), calc((100dvw - 440px) * 12 / 11)),
-    640px
+    min(calc(100dvh - 188px), calc((100dvw - 440px) * 12 / 11)),
+    620px
   );
   --shogi-board-width: calc(var(--shogi-board-height) * 11 / 12);
 
@@ -49,10 +49,37 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  margin: 0;
+  border-top: none;
+  border-left: none;
   border-right: 1px solid var(--shogi-grid-line);
   border-bottom: 1px solid var(--shogi-grid-line);
+  background: transparent;
+  appearance: none;
+  font: inherit;
   min-width: 0;
   min-height: 0;
+  cursor: pointer;
+}
+
+.shogi-board__cell:disabled {
+  cursor: default;
+}
+
+.shogi-board__cell:focus-visible {
+  outline: 2px solid var(--shogi-focus-ring);
+  outline-offset: -2px;
+  z-index: 3;
+}
+
+.shogi-board__cell:not(
+  :disabled,
+  .shogi-board__cell--selected,
+  .shogi-board__cell--capture-target,
+  .shogi-board__cell--last-move
+):hover {
+  background-color: var(--shogi-cell-hover-bg);
 }
 
 .shogi-board__cell[data-file="1"] {
@@ -61,6 +88,31 @@
 
 .shogi-board__cell[data-rank="9"] {
   border-bottom: none;
+}
+
+.shogi-board__cell--last-move {
+  background-color: var(--shogi-cell-last-move-bg);
+}
+
+.shogi-board__cell--selected {
+  background-color: var(--shogi-cell-selected-bg);
+}
+
+.shogi-board__cell--legal-target:not(
+  .shogi-board__cell--capture-target
+)::after {
+  content: "";
+  position: absolute;
+  width: 26%;
+  height: 24%;
+  border-radius: 50%;
+  background: var(--shogi-guide-dot);
+  pointer-events: none;
+}
+
+.shogi-board__cell--capture-target {
+  background-color: var(--shogi-guide-capture-bg);
+  box-shadow: inset 0 0 0 3px var(--shogi-guide-capture-ring);
 }
 
 .shogi-board__star {
@@ -95,7 +147,7 @@
   .shogi-board-frame {
     --shogi-board-height: clamp(
       260px,
-      min(calc(100dvh - 330px), calc((100dvw - 64px) * 12 / 11)),
+      min(calc(100dvh - 340px), calc((100dvw - 64px) * 12 / 11)),
       520px
     );
   }

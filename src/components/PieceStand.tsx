@@ -3,20 +3,26 @@ import {
   HAND_PIECE_ORDER,
   PLAYER_LABELS,
 } from '@/shogi/constants';
-import type { HandCounts, Player } from '@/shogi/types';
+import type { HandCounts, HandPieceType, Player } from '@/shogi/types';
 import { ShogiPiece } from './ShogiPiece';
 import './PieceStand.css';
 
 export interface PieceStandProps {
   readonly owner: Player;
   readonly hand: HandCounts;
-  readonly isActiveTurn?: boolean;
+  readonly isActiveTurn?: boolean | undefined;
+  readonly selectedPieceType?: HandPieceType | null | undefined;
+  readonly interactive?: boolean | undefined;
+  readonly onPieceSelect?: ((pieceType: HandPieceType) => void) | undefined;
 }
 
 export function PieceStand({
   owner,
   hand,
   isActiveTurn = false,
+  selectedPieceType = null,
+  interactive = false,
+  onPieceSelect,
 }: PieceStandProps) {
   const { mark, name } = PLAYER_LABELS[owner];
   const entries = HAND_PIECE_ORDER.map((type) => ({
@@ -49,22 +55,43 @@ export function PieceStand({
           <p className="piece-stand__empty">持ち駒なし</p>
         ) : (
           <ul className="piece-stand__list">
-            {entries.map(({ type, count }) => (
-              <li
-                key={type}
-                className="piece-stand__item"
-                data-hand-piece={type}
-                aria-label={`${getHandPieceLabel(type)} ${count}枚`}
-              >
-                <ShogiPiece
-                  piece={{ owner, type, promoted: false }}
-                  size="hand"
-                />
-                {count > 1 ? (
-                  <span className="piece-stand__count">{count}</span>
-                ) : null}
-              </li>
-            ))}
+            {entries.map(({ type, count }) => {
+              const isSelected = selectedPieceType === type;
+              const buttonClassNames = [
+                'piece-stand__button',
+                isSelected ? 'piece-stand__button--selected' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
+
+              return (
+                <li
+                  key={type}
+                  className="piece-stand__item"
+                  data-hand-piece={type}
+                >
+                  <button
+                    type="button"
+                    className={buttonClassNames}
+                    data-selected={isSelected ? 'true' : 'false'}
+                    aria-label={`${getHandPieceLabel(type)} ${count}枚`}
+                    aria-pressed={isSelected}
+                    disabled={!interactive}
+                    onClick={() => onPieceSelect?.(type)}
+                  >
+                    <ShogiPiece
+                      piece={{ owner, type, promoted: false }}
+                      size="hand"
+                    />
+                    {count > 1 ? (
+                      <span className="piece-stand__count" aria-hidden="true">
+                        {count}
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
