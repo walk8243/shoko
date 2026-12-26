@@ -69,4 +69,40 @@
   --shogi-stand-empty-text: #5f4528;
   --shogi-stand-count-bg: #2c1e10;
   --shogi-stand-count-text: #fcf8f0;
+  --shogi-stand-piece-selected-bg: rgba(255, 241, 168, 0.7);
+  --shogi-stand-piece-selected-ring: 0 0 0 2px #b85d19;
+
+  /* 盤面インタラクション・ガイド・ハイライト */
+  --shogi-cell-selected-bg: rgba(255, 224, 115, 0.58);
+  --shogi-cell-last-move-bg: rgba(246, 178, 86, 0.42);
+  --shogi-cell-hover-bg: rgba(255, 245, 200, 0.28);
+  --shogi-guide-dot: rgba(44, 94, 52, 0.72);
+  --shogi-guide-capture-bg: rgba(184, 37, 30, 0.16);
+  --shogi-guide-capture-ring: rgba(184, 37, 30, 0.68);
+  --shogi-focus-ring: #2c5e9e;
+
+  /* ステータスバッジ・操作ボタン */
+  --shogi-ply-badge-bg: #efe3cf;
+  --shogi-ply-badge-text: #3b2814;
+  --shogi-check-badge-bg: #b8251e;
+  --shogi-check-badge-text: #fcf8f0;
+  --shogi-button-bg: #fcf8f0;
+  --shogi-button-hover-bg: #f0e3ce;
+  --shogi-button-border: #b89f7d;
+  --shogi-button-text: #2c2015;
+  --shogi-button-danger-bg: #fff1ef;
+  --shogi-button-danger-hover-bg: #f8d8d4;
+  --shogi-button-danger-text: #8f1d18;
+
+  /* 終局結果バナー */
+  --shogi-banner-bg: #2c2015;
+  --shogi-banner-border: #b89f7d;
+  --shogi-banner-text: #fcf8f0;
+
+  /* 成り選択ダイアログ */
+  --shogi-dialog-backdrop: rgba(28, 19, 11, 0.52);
+  --shogi-dialog-bg: #fcf8f0;
+  --shogi-dialog-border: #6c4b25;
+  --shogi-dialog-shadow: 0 18px 40px rgba(28, 19, 11, 0.35);
+  --shogi-dialog-text: #2c2015;
 }

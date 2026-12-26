@@ -31,12 +31,20 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 48px;
-  padding: 0 24px;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 24px;
   border-bottom: 1px solid var(--shogi-header-border);
   background: var(--shogi-header-bg);
   backdrop-filter: blur(4px);
   flex-shrink: 0;
+}
+
+.app-header__left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
 .app-header__title {
@@ -45,6 +53,13 @@ body {
   font-weight: 700;
   letter-spacing: 0.12em;
   color: var(--shogi-header-text);
+}
+
+.app-header__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .app-header__turn {
@@ -57,6 +72,83 @@ body {
   color: var(--shogi-turn-badge-text);
   font-size: 0.85rem;
   font-weight: 600;
+}
+
+.app-header__ply {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--shogi-ply-badge-bg);
+  color: var(--shogi-ply-badge-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.app-header__check {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--shogi-check-badge-bg);
+  color: var(--shogi-check-badge-text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.app-header__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.app-button {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--shogi-button-border);
+  background: var(--shogi-button-bg);
+  color: var(--shogi-button-text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.app-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.app-button:focus-visible {
+  outline: 2px solid var(--shogi-focus-ring);
+  outline-offset: 2px;
+}
+
+.app-button:hover:not(:disabled) {
+  background: var(--shogi-button-hover-bg);
+}
+
+.app-button--danger {
+  background: var(--shogi-button-danger-bg);
+  color: var(--shogi-button-danger-text);
+}
+
+.app-button--danger:hover:not(:disabled) {
+  background: var(--shogi-button-danger-hover-bg);
+}
+
+.game-result-banner {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--shogi-banner-border);
+  background: var(--shogi-banner-bg);
+  color: var(--shogi-banner-text);
+  font-size: 0.92rem;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
 }
 
 .game-arena {
@@ -76,7 +168,9 @@ body {
   }
 
   .app-header {
-    padding: 0 16px;
+    padding: 8px 12px;
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .game-arena {
