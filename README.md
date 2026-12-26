@@ -18,10 +18,9 @@
   - 操作設定
 
 ## 技術スタック
-- 開発言語: TypeScript
-- フレームワーク: Next.js + Electron
+- 開発言語: TypeScript / Rust
+- フレームワーク: Tauri v2 + Vite
 - UI: React
-- ビルドツール: Turbopack
 
 ## インストール方法
 ```bash
@@ -32,26 +31,35 @@ git clone https://github.com/walk8243/shoko.git
 cd shoko
 npm install
 
-# 開発モードで起動（Webアプリケーション）
+# 開発モードで起動（フロントエンド単体）
 npm run dev
 
 # 開発モードで起動（デスクトップアプリケーション）
 npm run dev:app
 
-# アプリケーションのビルド
+# フロントエンドのビルド
 npm run build
+
+# デスクトップアプリケーションのビルド
+npm run build:app
 ```
 
 ## 動作環境
 ### 必要条件
 - Node.js (v22.0.0以上)
 - npm (v10.0.0以上)
+- Rust (`rustup` / `cargo`)
+- OS の WebView / ビルド前提環境
+  - Windows: Microsoft Edge WebView2、Visual Studio C++ Build Tools
+  - macOS: Xcode Command Line Tools
+  - Linux: WebKitGTK 等の Tauri v2 依存ライブラリ
 - Windows 10/11, macOS, または Linux
 
 ## 開発環境のセットアップ
 ### 必要条件
 - Node.js (v22.0.0以上)
 - npm (v10.0.0以上)
+- Rust (`rustup` / `cargo`)
 - Git
 
 ## 使用方法

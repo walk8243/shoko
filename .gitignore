@@ -7,15 +7,8 @@
 # Testing
 /coverage
 
-# Next.js
-/.next/
-/out/
+# Vite / Build output
 /dist/
-
-# Electron
-/dist-electron/
-
-# Production
 /build
 
 # Debug
@@ -30,12 +23,12 @@ yarn-error.log*
 .env.test
 .env.production
 
-# Vercel
-.vercel
+# Tauri / Rust
+/src-tauri/target/
+/src-tauri/gen/schemas/
 
 # TypeScript
 *.tsbuildinfo
-next-env.d.ts
 
 # IDE - VSCode
 .vscode/*
