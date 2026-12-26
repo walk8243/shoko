@@ -59,8 +59,70 @@ npm run build:app
 ### 必要条件
 - Node.js (v22.0.0以上)
 - npm (v10.0.0以上)
-- Rust (`rustup` / `cargo`)
+- Rust (`rustup` / `cargo`、`rustfmt`・`clippy` コンポーネント)
 - Git
+
+## 開発コマンド
+### フロントエンド（Vite / Vitest / Biome）
+```bash
+# フロントエンド開発サーバーを起動（Vite）
+npm run dev
+
+# デスクトップアプリを開発モードで起動（Tauri）
+npm run dev:app
+
+# ユニットテストを実行（Vitest）
+npm test
+
+# ユニットテストをウォッチモードで実行（Vitest）
+npm run test:watch
+
+# Lint・Format・Import 整理を一括チェック（Biome）
+npm run check
+
+# Lint・Format・Import 整理の自動修正を適用（Biome）
+npm run check:fix
+
+# Lint チェックを実行（Biome）
+npm run lint
+
+# コードフォーマットを適用（Biome）
+npm run format
+
+# コードフォーマットをチェック（Biome）
+npm run format:check
+
+# TypeScript 型チェック（tsc --noEmit）およびフロントエンドビルド（Vite）
+npm run build
+
+# デスクトップアプリをビルド（Tauri）
+npm run build:app
+
+# ビルド済みフロントエンドをローカルプレビュー（Vite）
+npm run preview
+```
+
+### Rust / Tauri バックエンド（`src-tauri`）
+※ `cargo clippy` / `cargo test` は `frontendDist`（`dist/`）を参照するため、事前に `npm run build`（または `mkdir -p dist`）を実行してください。
+
+```bash
+# フォーマットチェック（自動整形は --check を外して実行）
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+# Clippy 静的解析（警告をエラー扱い）
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+# Rust ユニットテストを実行
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+## CI（継続的インテグレーション）
+`main` ブランチへの push および `main` 向け Pull Request の作成・更新時に、GitHub Actions（`.github/workflows/ci.yml`）が以下の 2 ジョブを並列で自動実行します。
+
+- **`Frontend (Lint, Test, Build)`**: `npm ci` → `npm run check` → `npm test` → `npm run build`
+- **`Rust (fmt, clippy, test)`**: `cargo fmt --manifest-path src-tauri/Cargo.toml --check` → `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` → `cargo test --manifest-path src-tauri/Cargo.toml`
+
+`main` ブランチは GitHub Repository Rulesets で保護されており、直 push・force push・ブランチ削除は禁止され、Pull Request 経由かつ上記 2 ジョブの通過がマージ必須条件になっています。
 
 ## 使用方法
 1. アプリケーションを起動
