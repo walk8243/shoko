@@ -1,9 +1,9 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
+import { createEmptyHandCounts } from '@/shogi/initialPosition';
 import { PieceStand } from './PieceStand';
 import { ShogiPiece } from './ShogiPiece';
-import { createEmptyHandCounts } from '@/shogi/initialPosition';
 
 afterEach(() => {
   cleanup();
@@ -30,8 +30,12 @@ describe('ShogiBoard / App', () => {
     // 初期配置40駒（先手20・後手20）
     const pieces = container.querySelectorAll('[data-piece-type]');
     expect(pieces).toHaveLength(40);
-    expect(container.querySelectorAll('[data-owner="sente"][data-piece-type]')).toHaveLength(20);
-    expect(container.querySelectorAll('[data-owner="gote"][data-piece-type]')).toHaveLength(20);
+    expect(
+      container.querySelectorAll('[data-owner="sente"][data-piece-type]'),
+    ).toHaveLength(20);
+    expect(
+      container.querySelectorAll('[data-owner="gote"][data-piece-type]'),
+    ).toHaveLength(20);
 
     // 5九の先手玉・5一の後手王
     const senteKingCell = container.querySelector('[data-coord="59"]');
@@ -77,7 +81,9 @@ describe('ShogiBoard / App', () => {
 
     // 金は成れないため promoted=true が渡されても成駒扱いしない
     expect(rendered[2]?.textContent).toBe('金');
-    expect(rendered[2]?.classList.contains('shogi-piece--promoted')).toBe(false);
+    expect(rendered[2]?.classList.contains('shogi-piece--promoted')).toBe(
+      false,
+    );
     expect(rendered[2]?.getAttribute('data-promoted')).toBe('false');
   });
 
@@ -100,6 +106,8 @@ describe('ShogiBoard / App', () => {
     expect(items[0]?.querySelector('.piece-stand__count')).toBeNull();
 
     expect(items[1]?.getAttribute('data-hand-piece')).toBe('pawn');
-    expect(items[1]?.querySelector('.piece-stand__count')?.textContent).toBe('3');
+    expect(items[1]?.querySelector('.piece-stand__count')?.textContent).toBe(
+      '3',
+    );
   });
 });

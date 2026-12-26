@@ -20,7 +20,8 @@
     #b68443 100%
   );
   --shogi-board-bg: #e7c285;
-  --shogi-board-wood-grain: repeating-linear-gradient(
+  --shogi-board-wood-grain:
+    repeating-linear-gradient(
       90deg,
       rgba(139, 90, 32, 0.04) 0px,
       rgba(139, 90, 32, 0.04) 2px,
@@ -41,8 +42,7 @@
     );
   --shogi-board-border: #5a3d1c;
   --shogi-board-shadow:
-    0 12px 28px rgba(46, 30, 12, 0.28),
-    0 3px 8px rgba(46, 30, 12, 0.2),
+    0 12px 28px rgba(46, 30, 12, 0.28), 0 3px 8px rgba(46, 30, 12, 0.2),
     inset 0 1px 0 rgba(255, 245, 220, 0.45);
   --shogi-grid-line: #3b2814;
   --shogi-star-color: #2f1f0e;
@@ -55,15 +55,15 @@
   --shogi-piece-shadow: drop-shadow(0 2px 2px rgba(42, 26, 10, 0.32));
   --shogi-piece-text: #1c130b;
   --shogi-piece-promoted-text: #b8251e;
-  --shogi-font-piece: 'Yu Mincho', 'Hiragino Mincho ProN', 'BIZ UDPMincho',
-    'MS PMincho', Georgia, serif;
+  --shogi-font-piece:
+    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
+    serif;
 
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #dec08e 0%, #c9a165 100%);
   --shogi-stand-border: #6c4b25;
   --shogi-stand-shadow:
-    0 8px 18px rgba(46, 30, 12, 0.2),
-    inset 0 1px 0 rgba(255, 245, 220, 0.4);
+    0 8px 18px rgba(46, 30, 12, 0.2), inset 0 1px 0 rgba(255, 245, 220, 0.4);
   --shogi-stand-active-ring: 0 0 0 3px rgba(184, 37, 30, 0.35);
   --shogi-stand-title-text: #2c1e10;
   --shogi-stand-empty-text: #5f4528;

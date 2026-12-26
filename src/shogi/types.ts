@@ -1,23 +1,12 @@
 export type Player = 'sente' | 'gote';
 
 export type HandPieceType =
-  | 'rook'
-  | 'bishop'
-  | 'gold'
-  | 'silver'
-  | 'knight'
-  | 'lance'
-  | 'pawn';
+  'rook' | 'bishop' | 'gold' | 'silver' | 'knight' | 'lance' | 'pawn';
 
 export type BasePieceType = 'king' | HandPieceType;
 
 export type PromotablePieceType =
-  | 'rook'
-  | 'bishop'
-  | 'silver'
-  | 'knight'
-  | 'lance'
-  | 'pawn';
+  'rook' | 'bishop' | 'silver' | 'knight' | 'lance' | 'pawn';
 
 export interface Piece {
   readonly owner: Player;
