@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { setPieceAt } from './board';
-import {
-  createEmptyHandCounts,
-  createInitialGameState,
-  getPieceAt,
-} from './initialPosition';
+import { createInitialGameState, getPieceAt } from './initialPosition';
 import {
   applyMoveToState,
   canPromote,
@@ -17,74 +12,8 @@ import {
   isSquareAttackedBy,
   mustPromote,
 } from './rules';
-import type {
-  Board,
-  BoardFile,
-  BoardPosition,
-  BoardRank,
-  BoardRow,
-  GameState,
-  HandCounts,
-  Piece,
-  Player,
-} from './types';
-
-function createEmptyBoard(): Board {
-  const emptyRow: BoardRow = [
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-  ];
-  return [
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-  ];
-}
-
-interface PiecePlacement {
-  readonly file: BoardFile;
-  readonly rank: BoardRank;
-  readonly owner: Player;
-  readonly type: Piece['type'];
-  readonly promoted?: boolean;
-}
-
-function makeState(
-  placements: readonly PiecePlacement[],
-  turn: Player = 'sente',
-  senteHand: Partial<HandCounts> = {},
-  goteHand: Partial<HandCounts> = {},
-): GameState {
-  let board = createEmptyBoard();
-  for (const p of placements) {
-    board = setPieceAt(
-      board,
-      { file: p.file, rank: p.rank },
-      { owner: p.owner, type: p.type, promoted: p.promoted ?? false },
-    );
-  }
-  return {
-    board,
-    hands: {
-      sente: { ...createEmptyHandCounts(), ...senteHand },
-      gote: { ...createEmptyHandCounts(), ...goteHand },
-    },
-    turn,
-  };
-}
+import { makeState } from './testHelpers';
+import type { BoardPosition, Piece } from './types';
 
 function coords(positions: readonly BoardPosition[]): string[] {
   return positions.map((p) => `${p.file}${p.rank}`).sort();

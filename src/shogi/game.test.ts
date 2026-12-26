@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { serializePositionKey, setPieceAt } from './board';
+import { serializePositionKey } from './board';
 import {
   createGameSession,
   playMove,
@@ -7,75 +7,9 @@ import {
   resignGame,
   undoMove,
 } from './game';
-import { createEmptyHandCounts, getPieceAt } from './initialPosition';
-import type {
-  Board,
-  BoardFile,
-  BoardRank,
-  BoardRow,
-  GameState,
-  HandCounts,
-  Move,
-  Piece,
-  Player,
-} from './types';
-
-function createEmptyBoard(): Board {
-  const emptyRow: BoardRow = [
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-  ];
-  return [
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-  ];
-}
-
-interface PiecePlacement {
-  readonly file: BoardFile;
-  readonly rank: BoardRank;
-  readonly owner: Player;
-  readonly type: Piece['type'];
-  readonly promoted?: boolean;
-}
-
-function makeState(
-  placements: readonly PiecePlacement[],
-  turn: Player = 'sente',
-  senteHand: Partial<HandCounts> = {},
-  goteHand: Partial<HandCounts> = {},
-): GameState {
-  let board = createEmptyBoard();
-  for (const p of placements) {
-    board = setPieceAt(
-      board,
-      { file: p.file, rank: p.rank },
-      { owner: p.owner, type: p.type, promoted: p.promoted ?? false },
-    );
-  }
-  return {
-    board,
-    hands: {
-      sente: { ...createEmptyHandCounts(), ...senteHand },
-      gote: { ...createEmptyHandCounts(), ...goteHand },
-    },
-    turn,
-  };
-}
+import { getPieceAt } from './initialPosition';
+import { makeState } from './testHelpers';
+import type { GameState, Move } from './types';
 
 function playMoves(initialState: GameState, moves: readonly Move[]) {
   let session = createGameSession(initialState);

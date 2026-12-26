@@ -7,79 +7,11 @@ import {
 } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
-import { setPieceAt } from '@/shogi/board';
-import { createEmptyHandCounts } from '@/shogi/initialPosition';
-import type {
-  Board,
-  BoardFile,
-  BoardRank,
-  BoardRow,
-  GameState,
-  HandCounts,
-  Piece,
-  Player,
-} from '@/shogi/types';
+import { makeState } from '@/shogi/testHelpers';
 
 afterEach(() => {
   cleanup();
 });
-
-function createEmptyBoard(): Board {
-  const emptyRow: BoardRow = [
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-  ];
-  return [
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-    emptyRow,
-  ];
-}
-
-interface PiecePlacement {
-  readonly file: BoardFile;
-  readonly rank: BoardRank;
-  readonly owner: Player;
-  readonly type: Piece['type'];
-  readonly promoted?: boolean;
-}
-
-function makeState(
-  placements: readonly PiecePlacement[],
-  turn: Player = 'sente',
-  senteHand: Partial<HandCounts> = {},
-  goteHand: Partial<HandCounts> = {},
-): GameState {
-  let board = createEmptyBoard();
-  for (const p of placements) {
-    board = setPieceAt(
-      board,
-      { file: p.file, rank: p.rank },
-      { owner: p.owner, type: p.type, promoted: p.promoted ?? false },
-    );
-  }
-  return {
-    board,
-    hands: {
-      sente: { ...createEmptyHandCounts(), ...senteHand },
-      gote: { ...createEmptyHandCounts(), ...goteHand },
-    },
-    turn,
-  };
-}
 
 function getCell(container: HTMLElement, coord: string): HTMLButtonElement {
   const el = container.querySelector(`[data-coord="${coord}"]`);
