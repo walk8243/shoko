@@ -1,0 +1,55 @@
+.shogi-piece {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  pointer-events: none;
+}
+
+.shogi-piece--board {
+  width: 90%;
+  height: 92%;
+}
+
+.shogi-piece--hand {
+  width: clamp(34px, 4.2vw, 48px);
+  height: clamp(38px, 4.6vw, 52px);
+}
+
+.shogi-piece__svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: var(--shogi-piece-shadow);
+  transition: transform 0.15s ease;
+}
+
+.shogi-piece--gote .shogi-piece__svg {
+  transform: rotate(180deg);
+}
+
+.shogi-piece__shape {
+  fill: var(--shogi-piece-fill);
+  stroke: var(--shogi-piece-stroke);
+  stroke-width: 2.8;
+  stroke-linejoin: round;
+}
+
+.shogi-piece__inner-edge {
+  fill: none;
+  stroke: var(--shogi-piece-fill-highlight);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  opacity: 0.7;
+}
+
+.shogi-piece__label {
+  fill: var(--shogi-piece-text);
+  font-family: var(--shogi-font-piece);
+  font-size: 52px;
+  font-weight: 700;
+}
+
+.shogi-piece--promoted .shogi-piece__label {
+  fill: var(--shogi-piece-promoted-text);
+}

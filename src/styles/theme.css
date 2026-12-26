@@ -1,0 +1,72 @@
+:root {
+  /* アプリ全体・ヘッダー */
+  --shogi-app-bg: radial-gradient(
+    ellipse at top,
+    #f5ede0 0%,
+    #e9dcc8 55%,
+    #dfd0b8 100%
+  );
+  --shogi-header-bg: rgba(252, 248, 240, 0.85);
+  --shogi-header-border: #cbb79a;
+  --shogi-header-text: #2c2015;
+  --shogi-turn-badge-bg: #2c2015;
+  --shogi-turn-badge-text: #fcf8f0;
+
+  /* 盤面（木目調・罫線・星・座標） */
+  --shogi-board-frame-bg: linear-gradient(
+    145deg,
+    #d8ad6d 0%,
+    #c69755 50%,
+    #b68443 100%
+  );
+  --shogi-board-bg: #e7c285;
+  --shogi-board-wood-grain: repeating-linear-gradient(
+      90deg,
+      rgba(139, 90, 32, 0.04) 0px,
+      rgba(139, 90, 32, 0.04) 2px,
+      transparent 2px,
+      transparent 9px
+    ),
+    repeating-linear-gradient(
+      178deg,
+      rgba(110, 68, 22, 0.03) 0px,
+      rgba(110, 68, 22, 0.03) 1px,
+      transparent 1px,
+      transparent 18px
+    ),
+    linear-gradient(
+      135deg,
+      rgba(255, 241, 212, 0.35) 0%,
+      rgba(176, 126, 56, 0.16) 100%
+    );
+  --shogi-board-border: #5a3d1c;
+  --shogi-board-shadow:
+    0 12px 28px rgba(46, 30, 12, 0.28),
+    0 3px 8px rgba(46, 30, 12, 0.2),
+    inset 0 1px 0 rgba(255, 245, 220, 0.45);
+  --shogi-grid-line: #3b2814;
+  --shogi-star-color: #2f1f0e;
+  --shogi-coord-text: #3b2814;
+
+  /* 駒（五角形シルエット・通常文字・成駒の朱色） */
+  --shogi-piece-fill: #f6e1b2;
+  --shogi-piece-fill-highlight: #fcf0cf;
+  --shogi-piece-stroke: #6e4e26;
+  --shogi-piece-shadow: drop-shadow(0 2px 2px rgba(42, 26, 10, 0.32));
+  --shogi-piece-text: #1c130b;
+  --shogi-piece-promoted-text: #b8251e;
+  --shogi-font-piece: 'Yu Mincho', 'Hiragino Mincho ProN', 'BIZ UDPMincho',
+    'MS PMincho', Georgia, serif;
+
+  /* 駒台 */
+  --shogi-stand-bg: linear-gradient(155deg, #dec08e 0%, #c9a165 100%);
+  --shogi-stand-border: #6c4b25;
+  --shogi-stand-shadow:
+    0 8px 18px rgba(46, 30, 12, 0.2),
+    inset 0 1px 0 rgba(255, 245, 220, 0.4);
+  --shogi-stand-active-ring: 0 0 0 3px rgba(184, 37, 30, 0.35);
+  --shogi-stand-title-text: #2c1e10;
+  --shogi-stand-empty-text: #5f4528;
+  --shogi-stand-count-bg: #2c1e10;
+  --shogi-stand-count-text: #fcf8f0;
+}

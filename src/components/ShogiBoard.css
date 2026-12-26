@@ -1,0 +1,102 @@
+.shogi-board-frame {
+  --shogi-coord-size: clamp(18px, 2.4vh, 24px);
+  --shogi-board-height: clamp(
+    280px,
+    min(calc(100dvh - 148px), calc((100dvw - 440px) * 12 / 11)),
+    640px
+  );
+  --shogi-board-width: calc(var(--shogi-board-height) * 11 / 12);
+
+  display: flex;
+  flex-direction: column;
+  padding: clamp(10px, 1.5vh, 18px);
+  border-radius: 6px;
+  border: 2px solid var(--shogi-board-border);
+  background: var(--shogi-board-frame-bg);
+  box-shadow: var(--shogi-board-shadow);
+}
+
+.shogi-board__files {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  width: var(--shogi-board-width);
+  height: var(--shogi-coord-size);
+  margin-right: var(--shogi-coord-size);
+  align-items: center;
+  justify-items: center;
+}
+
+.shogi-board__body {
+  display: flex;
+  align-items: stretch;
+}
+
+.shogi-board__grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  grid-template-rows: repeat(9, 1fr);
+  width: var(--shogi-board-width);
+  height: var(--shogi-board-height);
+  aspect-ratio: 11 / 12;
+  background-color: var(--shogi-board-bg);
+  background-image: var(--shogi-board-wood-grain);
+  border: 2px solid var(--shogi-grid-line);
+}
+
+.shogi-board__cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--shogi-grid-line);
+  border-bottom: 1px solid var(--shogi-grid-line);
+  min-width: 0;
+  min-height: 0;
+}
+
+.shogi-board__cell[data-file='1'] {
+  border-right: none;
+}
+
+.shogi-board__cell[data-rank='9'] {
+  border-bottom: none;
+}
+
+.shogi-board__star {
+  position: absolute;
+  width: clamp(5px, 0.7vh, 8px);
+  height: clamp(5px, 0.7vh, 8px);
+  border-radius: 50%;
+  background: var(--shogi-star-color);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.shogi-board__ranks {
+  display: grid;
+  grid-template-rows: repeat(9, 1fr);
+  width: var(--shogi-coord-size);
+  height: var(--shogi-board-height);
+  align-items: center;
+  justify-items: center;
+}
+
+.shogi-board__coord {
+  color: var(--shogi-coord-text);
+  font-size: clamp(12px, 1.8vh, 15px);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+@media (max-width: 820px) {
+  .shogi-board-frame {
+    --shogi-board-height: clamp(
+      260px,
+      min(calc(100dvh - 330px), calc((100dvw - 64px) * 12 / 11)),
+      520px
+    );
+  }
+}
