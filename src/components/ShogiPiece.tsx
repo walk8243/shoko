@@ -1,0 +1,57 @@
+import { getPieceLabel, isPromotablePiece, PLAYER_LABELS } from '@/shogi/constants';
+import type { Piece } from '@/shogi/types';
+import './ShogiPiece.css';
+
+export interface ShogiPieceProps {
+  readonly piece: Piece;
+  readonly size?: 'board' | 'hand';
+}
+
+export function ShogiPiece({ piece, size = 'board' }: ShogiPieceProps) {
+  const isPromoted = piece.promoted && isPromotablePiece(piece.type);
+  const label = getPieceLabel(piece);
+  const ownerName = PLAYER_LABELS[piece.owner].name;
+  const classNames = [
+    'shogi-piece',
+    `shogi-piece--${piece.owner}`,
+    `shogi-piece--${size}`,
+    isPromoted ? 'shogi-piece--promoted' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div
+      className={classNames}
+      role="img"
+      aria-label={`${ownerName} ${label}`}
+      data-owner={piece.owner}
+      data-piece-type={piece.type}
+      data-promoted={isPromoted ? 'true' : 'false'}
+    >
+      <svg
+        viewBox="0 0 100 110"
+        className="shogi-piece__svg"
+        aria-hidden="true"
+      >
+        <polygon
+          points="50,5 84,19 92,103 8,103 16,19"
+          className="shogi-piece__shape"
+        />
+        <polygon
+          points="50,9 80,22 87,99 13,99 20,22"
+          className="shogi-piece__inner-edge"
+        />
+        <text
+          x="50"
+          y="63"
+          textAnchor="middle"
+          dominantBaseline="central"
+          className="shogi-piece__label"
+        >
+          {label}
+        </text>
+      </svg>
+    </div>
+  );
+}
