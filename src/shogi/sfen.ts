@@ -1,5 +1,5 @@
 import { HAND_PIECE_ORDER, isPromotablePiece } from './constants';
-import { createEmptyHands } from './initialPosition';
+import { createEmptyHandCounts, createEmptyHands } from './initialPosition';
 import type {
   BasePieceType,
   Board,
@@ -27,16 +27,32 @@ export interface SerializeSfenOptions {
 
 const BOARD_SIZE = 9;
 
-const CHAR_TO_PIECE_TYPE: Readonly<Record<string, BasePieceType>> = {
-  K: 'king',
-  R: 'rook',
-  B: 'bishop',
-  G: 'gold',
-  S: 'silver',
-  N: 'knight',
-  L: 'lance',
-  P: 'pawn',
-};
+/**
+ * SFEN 駒文字（ASCII 16種のみ）の厳密なマッピング。
+ * `toUpperCase()` を使うと Unicode ケースフォールディング（例: `\u017f` → `'S'`）で
+ * 非 ASCII 文字が誤受理されるため、明示的な Map で照合する。
+ */
+const CHAR_TO_DECODED_PIECE: ReadonlyMap<
+  string,
+  { readonly owner: Player; readonly type: BasePieceType }
+> = new Map([
+  ['K', { owner: 'sente', type: 'king' }],
+  ['R', { owner: 'sente', type: 'rook' }],
+  ['B', { owner: 'sente', type: 'bishop' }],
+  ['G', { owner: 'sente', type: 'gold' }],
+  ['S', { owner: 'sente', type: 'silver' }],
+  ['N', { owner: 'sente', type: 'knight' }],
+  ['L', { owner: 'sente', type: 'lance' }],
+  ['P', { owner: 'sente', type: 'pawn' }],
+  ['k', { owner: 'gote', type: 'king' }],
+  ['r', { owner: 'gote', type: 'rook' }],
+  ['b', { owner: 'gote', type: 'bishop' }],
+  ['g', { owner: 'gote', type: 'gold' }],
+  ['s', { owner: 'gote', type: 'silver' }],
+  ['n', { owner: 'gote', type: 'knight' }],
+  ['l', { owner: 'gote', type: 'lance' }],
+  ['p', { owner: 'gote', type: 'pawn' }],
+]);
 
 const PIECE_TYPE_TO_UPPER_CHAR: Readonly<Record<BasePieceType, string>> = {
   king: 'K',
@@ -60,13 +76,7 @@ function isAsciiDigit(ch: string): boolean {
 function decodePieceChar(
   ch: string,
 ): { readonly owner: Player; readonly type: BasePieceType } | null {
-  const upper = ch.toUpperCase();
-  const type = CHAR_TO_PIECE_TYPE[upper];
-  if (type === undefined) {
-    return null;
-  }
-  const owner: Player = ch === upper ? 'sente' : 'gote';
-  return { owner, type };
+  return CHAR_TO_DECODED_PIECE.get(ch) ?? null;
 }
 
 function encodePieceChar(owner: Player, type: BasePieceType): string {
@@ -198,22 +208,10 @@ function parseHands(handsStr: string): Hands {
   }
 
   const senteCounts: Record<HandPieceType, number> = {
-    rook: 0,
-    bishop: 0,
-    gold: 0,
-    silver: 0,
-    knight: 0,
-    lance: 0,
-    pawn: 0,
+    ...createEmptyHandCounts(),
   };
   const goteCounts: Record<HandPieceType, number> = {
-    rook: 0,
-    bishop: 0,
-    gold: 0,
-    silver: 0,
-    knight: 0,
-    lance: 0,
-    pawn: 0,
+    ...createEmptyHandCounts(),
   };
   const seen = new Set<string>();
 

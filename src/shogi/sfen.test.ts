@@ -39,6 +39,14 @@ describe('sfen: 平手初期局面・空白・手数', () => {
     const parsed100 = parseSfen(sfen100);
     expect(parsed100.moveNumber).toBe(100);
     expect(serializeSfen(parsed100.state, { moveNumber: 100 })).toBe(sfen100);
+
+    const maxSafe = Number.MAX_SAFE_INTEGER;
+    const sfenMax = `9/9/9/9/9/9/9/9/9 b - ${maxSafe}`;
+    const parsedMax = parseSfen(sfenMax);
+    expect(parsedMax.moveNumber).toBe(maxSafe);
+    expect(serializeSfen(parsedMax.state, { moveNumber: maxSafe })).toBe(
+      sfenMax,
+    );
   });
 });
 
@@ -182,6 +190,15 @@ describe('sfen: 全駒種・成駒・座標・持ち駒・部分局面', () => {
     expect(serializeSfen(parsed.state, { moveNumber: parsed.moveNumber })).toBe(
       '9/9/9/9/9/9/9/9/9 w R2B2GSNLPg3sn4l18p 15',
     );
+
+    const goteOnlySfen = '9/9/9/9/9/9/9/9/9 b 2p 3';
+    const goteOnlyParsed = parseSfen(goteOnlySfen);
+    expect(goteOnlyParsed.state.hands.gote.pawn).toBe(2);
+    expect(
+      serializeSfen(goteOnlyParsed.state, {
+        moveNumber: goteOnlyParsed.moveNumber,
+      }),
+    ).toBe(goteOnlySfen);
   });
 
   it('玉なし部分局面および完全空盤面をラウンドトリップできる', () => {
@@ -252,11 +269,21 @@ describe('sfen: 異常系バリデーション', () => {
     ['段数8', '9/9/9/9/9/9/9/9 b - 1'],
     ['段数10', '9/9/9/9/9/9/9/9/9/9 b - 1'],
     ['空段', '9//9/9/9/9/9/9/9 b - 1'],
+    ['先頭スラッシュ', '/9/9/9/9/9/9/9/9 b - 1'],
+    ['末尾スラッシュ', '9/9/9/9/9/9/9/9/ b - 1'],
     ['各段マス数8', '8/9/9/9/9/9/9/9/9 b - 1'],
     ['各段マス数10', '9p/9/9/9/9/9/9/9/9 b - 1'],
     ['連続数字', '45/9/9/9/9/9/9/9/9 b - 1'],
     ['数字0', '09/9/9/9/9/9/9/9/9 b - 1'],
     ['未定義駒文字', '8x/9/9/9/9/9/9/9/9 b - 1'],
+    [
+      '非ASCIIケースフォールディング文字（盤面）',
+      '\u017f8/9/9/9/9/9/9/9/9 b - 1',
+    ],
+    [
+      '非ASCIIケースフォールディング文字（成駒）',
+      '+\u017f8/9/9/9/9/9/9/9/9 b - 1',
+    ],
     ['先手玉成り +K', '+K8/9/9/9/9/9/9/9/9 b - 1'],
     ['後手玉成り +k', '+k8/9/9/9/9/9/9/9/9 b - 1'],
     ['先手金成り +G', '+G8/9/9/9/9/9/9/9/9 b - 1'],
@@ -269,8 +296,12 @@ describe('sfen: 異常系バリデーション', () => {
     ['不正手番 W', `${validBoard} W - 1`],
     ['持ち駒に K', `${validBoard} b K 1`],
     ['持ち駒に k', `${validBoard} b k 1`],
+    ['持ち駒に 2K', `${validBoard} b 2K 1`],
     ['持ち駒に成駒 +P', `${validBoard} b +P 1`],
+    ['持ち駒に 2+P', `${validBoard} b 2+P 1`],
     ['持ち駒に -P', `${validBoard} b -P 1`],
+    ['持ち駒に P-', `${validBoard} b P- 1`],
+    ['持ち駒に非ASCIIケースフォールディング文字', `${validBoard} b \u017f 1`],
     ['持ち駒に 0P', `${validBoard} b 0P 1`],
     ['持ち駒に 1P', `${validBoard} b 1P 1`],
     ['持ち駒に 02P', `${validBoard} b 02P 1`],
@@ -282,6 +313,7 @@ describe('sfen: 異常系バリデーション', () => {
     ['持ち駒の安全整数超過', `${validBoard} b 9007199254740992P 1`],
     ['手数 0', `${validBoard} b - 0`],
     ['手数 -1', `${validBoard} b - -1`],
+    ['手数 +1', `${validBoard} b - +1`],
     ['手数 01', `${validBoard} b - 01`],
     ['手数 1.5', `${validBoard} b - 1.5`],
     ['手数 abc', `${validBoard} b - abc`],
@@ -314,18 +346,28 @@ describe('sfen: 異常系バリデーション', () => {
     ['小数', 1.5],
     ['NaN', Number.NaN],
     ['Infinity', Number.POSITIVE_INFINITY],
+    ['安全整数超過', Number.MAX_SAFE_INTEGER + 1],
   ])(
     'serializeSfen が不正な持ち駒枚数（%s）で Error を送出する',
     (_label, count) => {
       const base = makeState([]);
-      const state: GameState = {
+      const invalidSente: GameState = {
         ...base,
         hands: {
           ...base.hands,
           sente: { ...base.hands.sente, pawn: count },
         },
       };
-      expect(() => serializeSfen(state)).toThrowError();
+      expect(() => serializeSfen(invalidSente)).toThrowError();
+
+      const invalidGote: GameState = {
+        ...base,
+        hands: {
+          ...base.hands,
+          gote: { ...base.hands.gote, rook: count },
+        },
+      };
+      expect(() => serializeSfen(invalidGote)).toThrowError();
     },
   );
 
@@ -335,6 +377,7 @@ describe('sfen: 異常系バリデーション', () => {
     ['1.5', 1.5],
     ['NaN', Number.NaN],
     ['Infinity', Number.POSITIVE_INFINITY],
+    ['安全整数超過', Number.MAX_SAFE_INTEGER + 1],
   ])(
     'serializeSfen が不正な手数（%s）で Error を送出する',
     (_label, moveNumber) => {
