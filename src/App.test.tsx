@@ -379,4 +379,138 @@ describe('App: 2人対戦UIと操作フロー', () => {
       screen.getByText('連続王手の千日手（反則） — ☖ 後手の勝ち'),
     ).toBeTruthy();
   });
+
+  it('成りダイアログ表示中は盤面・駒台・ヘッダー操作と Ctrl+Z/Ctrl+N をロックし、フォーカスを循環する', () => {
+    const state = makeState(
+      [
+        { file: 5, rank: 4, owner: 'sente', type: 'silver' },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 9, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'sente',
+      { pawn: 1 },
+      { gold: 1 },
+    );
+    const { container } = render(<App initialState={state} />);
+
+    // 非手番側（後手）の駒台ボタンは常に無効
+    const goteStand = screen.getByLabelText('後手の駒台');
+    const goteGoldBtn = within(goteStand).getByRole('button', {
+      name: '金 1枚',
+    }) as HTMLButtonElement;
+    expect(goteGoldBtn.disabled).toBe(true);
+
+    // 1手進めてから成りダイアログを開く準備ではなく、そのまま 5四→5三 で任意成りダイアログ表示
+    fireEvent.click(getCell(container, '54'));
+    fireEvent.click(getCell(container, '53'));
+    const dialog = screen.getByRole('dialog');
+
+    // ダイアログ表示中は盤面・手番駒台・ヘッダー操作ボタンがすべてロックされる
+    expect(getCell(container, '59').disabled).toBe(true);
+    const senteStand = screen.getByLabelText('先手の駒台');
+    expect(
+      (
+        within(senteStand).getByRole('button', {
+          name: '歩 1枚',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '投了' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '新規対局' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // 初期フォーカスは「成る」、Shift+Tab / Tab でダイアログ内を循環する
+    const promoteBtn = within(dialog).getByRole('button', { name: /成る/ });
+    const cancelBtn = within(dialog).getByRole('button', {
+      name: 'キャンセル',
+    });
+    expect(document.activeElement).toBe(promoteBtn);
+
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(promoteBtn);
+
+    // ダイアログ表示中の Ctrl+Z / Ctrl+N は無視され、ダイアログは開いたまま
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    // Esc で閉じると盤面・ヘッダー操作のロックが解除される
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(getCell(container, '59').disabled).toBe(false);
+    expect(
+      (screen.getByRole('button', { name: '投了' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
+  it('Cmd+Z/Cmd+N、修飾キー併用除外、TEXTAREA/SELECT/contentEditable フォーカス除外、駒切替選択が動作する', () => {
+    const state = makeState(
+      [
+        { file: 7, rank: 7, owner: 'sente', type: 'pawn' },
+        { file: 2, rank: 7, owner: 'sente', type: 'pawn' },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'sente',
+      { gold: 1 },
+    );
+    const { container } = render(<App initialState={state} />);
+
+    // 持ち駒選択 → 盤上味方駒クリックで選択切替 → 別の盤上味方駒へ切替
+    const senteStand = screen.getByLabelText('先手の駒台');
+    const goldBtn = within(senteStand).getByRole('button', { name: '金 1枚' });
+    fireEvent.click(goldBtn);
+    expect(goldBtn.getAttribute('data-selected')).toBe('true');
+
+    fireEvent.click(getCell(container, '77'));
+    expect(goldBtn.getAttribute('data-selected')).toBe('false');
+    expect(getCell(container, '77').getAttribute('data-selected')).toBe('true');
+
+    fireEvent.click(getCell(container, '27'));
+    expect(getCell(container, '77').getAttribute('data-selected')).toBe(
+      'false',
+    );
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+
+    // 2七→2六 へ進める
+    fireEvent.click(getCell(container, '26'));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+
+    // Ctrl+Shift+Z / Ctrl+Alt+N はショートカット発火しない
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true, altKey: true });
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+
+    // TEXTAREA / SELECT / contentEditable フォーカス時はショートカット無視
+    const textarea = document.createElement('textarea');
+    const select = document.createElement('select');
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    document.body.append(textarea, select, editable);
+
+    for (const el of [textarea, select, editable]) {
+      fireEvent.keyDown(el, { key: 'z', metaKey: true });
+      fireEvent.keyDown(el, { key: 'n', metaKey: true });
+      expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    }
+    textarea.remove();
+    select.remove();
+    editable.remove();
+
+    // Cmd+Z で一手戻り、Cmd+N で平手初期局面（40駒）へリセット
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    expect(screen.getByTestId('ply-counter').textContent).toBe('0手目');
+
+    fireEvent.keyDown(window, { key: 'n', metaKey: true });
+    expect(container.querySelectorAll('[data-piece-type]')).toHaveLength(40);
+  });
 });

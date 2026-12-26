@@ -95,7 +95,7 @@
   box-shadow: var(--shogi-stand-piece-selected-ring);
 }
 
-.piece-stand__button:not(:disabled):hover {
+.piece-stand__button:not(:disabled, .piece-stand__button--selected):hover {
   background: var(--shogi-cell-hover-bg);
 }
 

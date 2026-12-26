@@ -52,6 +52,8 @@ export function App({ initialState }: AppProps) {
 
   const currentTurn = PLAYER_LABELS[session.state.turn];
   const resultMessage = formatGameResult(session.status);
+  const isPromotionOpen = pendingPromotion !== null;
+  const isBoardLocked = isGameOver || isPromotionOpen;
   const selectedBoardPosition =
     selection?.kind === 'board' ? selection.position : null;
   const goteSelectedPiece =
@@ -87,7 +89,7 @@ export function App({ initialState }: AppProps) {
           <button
             type="button"
             className="app-button"
-            disabled={!canUndo}
+            disabled={!canUndo || isPromotionOpen}
             title="一手戻る (Ctrl+Z)"
             onClick={handleUndo}
           >
@@ -96,7 +98,7 @@ export function App({ initialState }: AppProps) {
           <button
             type="button"
             className="app-button app-button--danger"
-            disabled={isGameOver}
+            disabled={isBoardLocked}
             onClick={handleResign}
           >
             投了
@@ -104,6 +106,7 @@ export function App({ initialState }: AppProps) {
           <button
             type="button"
             className="app-button"
+            disabled={isPromotionOpen}
             title="新規対局 (Ctrl+N)"
             onClick={handleNewGame}
           >
@@ -124,7 +127,7 @@ export function App({ initialState }: AppProps) {
           hand={session.state.hands.gote}
           isActiveTurn={session.state.turn === 'gote' && !isGameOver}
           selectedPieceType={goteSelectedPiece}
-          interactive={session.state.turn === 'gote' && !isGameOver}
+          interactive={session.state.turn === 'gote' && !isBoardLocked}
           onPieceSelect={(pieceType) => handleHandPieceClick('gote', pieceType)}
         />
         <ShogiBoard
@@ -133,7 +136,7 @@ export function App({ initialState }: AppProps) {
           legalTargetCoords={legalTargetCoords}
           captureTargetCoords={captureTargetCoords}
           lastMoveCoords={lastMoveCoords}
-          disabled={isGameOver}
+          disabled={isBoardLocked}
           onCellClick={handleCellClick}
         />
         <PieceStand
@@ -141,7 +144,7 @@ export function App({ initialState }: AppProps) {
           hand={session.state.hands.sente}
           isActiveTurn={session.state.turn === 'sente' && !isGameOver}
           selectedPieceType={senteSelectedPiece}
-          interactive={session.state.turn === 'sente' && !isGameOver}
+          interactive={session.state.turn === 'sente' && !isBoardLocked}
           onPieceSelect={(pieceType) =>
             handleHandPieceClick('sente', pieceType)
           }

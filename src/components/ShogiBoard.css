@@ -2,8 +2,8 @@
   --shogi-coord-size: clamp(18px, 2.4vh, 24px);
   --shogi-board-height: clamp(
     280px,
-    min(calc(100dvh - 156px), calc((100dvw - 440px) * 12 / 11)),
-    640px
+    min(calc(100dvh - 188px), calc((100dvw - 440px) * 12 / 11)),
+    620px
   );
   --shogi-board-width: calc(var(--shogi-board-height) * 11 / 12);
 
@@ -73,7 +73,12 @@
   z-index: 3;
 }
 
-.shogi-board__cell:not(:disabled):hover {
+.shogi-board__cell:not(
+  :disabled,
+  .shogi-board__cell--selected,
+  .shogi-board__cell--capture-target,
+  .shogi-board__cell--last-move
+):hover {
   background-color: var(--shogi-cell-hover-bg);
 }
 

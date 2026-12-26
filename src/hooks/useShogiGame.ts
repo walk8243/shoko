@@ -11,6 +11,7 @@ import { getPieceAt } from '@/shogi/initialPosition';
 import {
   getLegalBoardMovesFrom,
   getLegalDropMovesForPiece,
+  isLegalMove,
 } from '@/shogi/rules';
 import type {
   BasePieceType,
@@ -42,16 +43,36 @@ export function toCoordKey(position: BoardPosition): string {
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
+  const element =
+    target instanceof HTMLElement
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+  if (element === null) {
     return false;
   }
-  const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  );
+  const tag = element.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true;
+  }
+  if (element.isContentEditable) {
+    return true;
+  }
+  const contentEditableRoot = element.closest('[contenteditable]');
+  if (contentEditableRoot === null) {
+    return false;
+  }
+  const attr = contentEditableRoot.getAttribute('contenteditable');
+  return attr === '' || attr === 'true' || attr === 'plaintext-only';
+}
+
+/** 連打等で古いクロージャから再実行されても非合法手例外でクラッシュしないよう安全に適用する */
+function applyLegalMoveSafely(prev: GameSession, move: Move): GameSession {
+  if (prev.status.type !== 'playing' || !isLegalMove(prev.state, move)) {
+    return prev;
+  }
+  return playMove(prev, move);
 }
 
 export interface UseShogiGameResult {
@@ -151,7 +172,7 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
         }
         if (matching.length === 1 && matching[0] !== undefined) {
           const targetMove = matching[0];
-          setSession((prev) => playMove(prev, targetMove));
+          setSession((prev) => applyLegalMoveSafely(prev, targetMove));
           setSelection(null);
           setPendingPromotion(null);
           return;
@@ -222,7 +243,13 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
       }
       const { from, to, pieceType } = pendingPromotion;
       setSession((prev) =>
-        playMove(prev, { kind: 'move', from, to, pieceType, promote }),
+        applyLegalMoveSafely(prev, {
+          kind: 'move',
+          from,
+          to,
+          pieceType,
+          promote,
+        }),
       );
       setSelection(null);
       setPendingPromotion(null);
@@ -259,29 +286,32 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
         return;
       }
 
+      if (event.key === 'Escape') {
+        if (pendingPromotion !== null) {
+          event.preventDefault();
+          handleCancelPromotion();
+        } else if (selection !== null) {
+          setSelection(null);
+        }
+        return;
+      }
+
       if (
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
         !event.shiftKey
       ) {
         const key = event.key.toLowerCase();
-        if (key === 'n') {
+        if (key === 'n' || key === 'z') {
           event.preventDefault();
-          handleNewGame();
-          return;
-        }
-        if (key === 'z') {
-          event.preventDefault();
-          handleUndo();
-          return;
-        }
-      }
-
-      if (event.key === 'Escape') {
-        if (pendingPromotion !== null) {
-          handleCancelPromotion();
-        } else if (selection !== null) {
-          setSelection(null);
+          if (pendingPromotion !== null) {
+            return;
+          }
+          if (key === 'n') {
+            handleNewGame();
+          } else {
+            handleUndo();
+          }
         }
       }
     };
