@@ -2,15 +2,14 @@
   "name": "shoko",
   "version": "1.0.0",
   "description": "将皇（しょうこう）は、シンプルで使いやすいデスクトップ将棋アプリケーションです。オフラインで動作する軽量な将棋アプリとして、初心者から上級者まで幅広いユーザーに対応します。",
-  "main": "index.js",
+  "type": "module",
   "scripts": {
-    "dev": "next dev --turbo",
-    "build": "next build",
-    "start": "next start",
-    "electron-dev": "electron .",
-    "electron:build": "electron-builder",
-    "dev:app": "concurrently \"npm run dev\" \"npm run electron-dev\"",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "dev:app": "tauri dev",
+    "build:app": "tauri build"
   },
   "repository": {
     "type": "git",
@@ -28,20 +27,18 @@
     "npm": ">=10.0.0"
   },
   "dependencies": {
-    "next": "^15.3.1",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tsconfig/next": "^2.0.3",
-    "@tsconfig/node20": "^20.1.5",
-    "@tsconfig/strictest": "^2.0.5",
-    "@types/electron": "^1.4.38",
+    "@tauri-apps/cli": "^2.13.1",
+    "@tsconfig/strictest": "^2.0.9",
     "@types/node": "^22.14.1",
-    "@types/react": "^19.1.2",
-    "@types/react-dom": "^19.1.2",
-    "electron": "^35.2.0",
-    "electron-builder": "^26.0.12",
-    "typescript": "^5.8.3"
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.6"
   }
 }
