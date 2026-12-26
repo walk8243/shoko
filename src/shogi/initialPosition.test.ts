@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   BOARD_FILES,
   BOARD_RANKS,
-  HAND_PIECE_ORDER,
   getHandPieceLabel,
   getPieceLabel,
+  HAND_PIECE_ORDER,
   isPromotablePiece,
 } from './constants';
 import {
@@ -163,9 +163,9 @@ describe('initialPosition', () => {
     expect(
       getPieceLabel({ owner: 'sente', type: 'king', promoted: true }),
     ).toBe('玉');
-    expect(
-      getPieceLabel({ owner: 'gote', type: 'gold', promoted: true }),
-    ).toBe('金');
+    expect(getPieceLabel({ owner: 'gote', type: 'gold', promoted: true })).toBe(
+      '金',
+    );
 
     expect(isPromotablePiece('king')).toBe(false);
     expect(isPromotablePiece('gold')).toBe(false);

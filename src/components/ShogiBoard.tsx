@@ -25,7 +25,7 @@ export function ShogiBoard({ board }: ShogiBoardProps) {
       </div>
 
       <div className="shogi-board__body">
-        <div className="shogi-board__grid" role="grid" aria-label="将棋盤">
+        <div className="shogi-board__grid">
           {BOARD_RANKS.map((rank) =>
             BOARD_FILES.map((file) => {
               const piece = getPieceAt(board, { file, rank });
@@ -34,7 +34,6 @@ export function ShogiBoard({ board }: ShogiBoardProps) {
                 <div
                   key={coord}
                   className="shogi-board__cell"
-                  role="gridcell"
                   data-file={file}
                   data-rank={rank}
                   data-coord={coord}

@@ -1,4 +1,8 @@
-import { getPieceLabel, isPromotablePiece, PLAYER_LABELS } from '@/shogi/constants';
+import {
+  getPieceLabel,
+  isPromotablePiece,
+  PLAYER_LABELS,
+} from '@/shogi/constants';
 import type { Piece } from '@/shogi/types';
 import './ShogiPiece.css';
 

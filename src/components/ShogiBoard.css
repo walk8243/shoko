@@ -55,11 +55,11 @@
   min-height: 0;
 }
 
-.shogi-board__cell[data-file='1'] {
+.shogi-board__cell[data-file="1"] {
   border-right: none;
 }
 
-.shogi-board__cell[data-rank='9'] {
+.shogi-board__cell[data-rank="9"] {
   border-bottom: none;
 }
 
