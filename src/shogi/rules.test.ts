@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { setPieceAt } from './board';
 import {
   createEmptyHandCounts,
-  createEmptyHands,
   createInitialGameState,
   getPieceAt,
 } from './initialPosition';
@@ -361,7 +360,7 @@ describe('rules: 成り・捕獲・イミュータブル性', () => {
       getPromotionOption(goteLance, { file: 1, rank: 7 }, { file: 1, rank: 9 }),
     ).toBe('forced');
 
-    // 金・玉・既成駒は成れない
+    // 成れない駒・既成駒は成れない
     expect(
       getPromotionOption(
         { owner: 'sente', type: 'gold', promoted: false },
@@ -383,6 +382,41 @@ describe('rules: 成り・捕獲・イミュータブル性', () => {
         { file: 5, rank: 1 },
       ),
     ).toBe('none');
+
+    // isLegalMove で強制成りの不成拒否・敵陣外の成り拒否を確認
+    const forcedPawnState = makeState([
+      { file: 5, rank: 2, owner: 'sente', type: 'pawn' },
+      { file: 5, rank: 5, owner: 'sente', type: 'silver' },
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      { file: 1, rank: 1, owner: 'gote', type: 'king' },
+    ]);
+    expect(
+      isLegalMove(forcedPawnState, {
+        kind: 'move',
+        from: { file: 5, rank: 2 },
+        to: { file: 5, rank: 1 },
+        pieceType: 'pawn',
+        promote: false,
+      }),
+    ).toBe(false);
+    expect(
+      isLegalMove(forcedPawnState, {
+        kind: 'move',
+        from: { file: 5, rank: 2 },
+        to: { file: 5, rank: 1 },
+        pieceType: 'pawn',
+        promote: true,
+      }),
+    ).toBe(true);
+    expect(
+      isLegalMove(forcedPawnState, {
+        kind: 'move',
+        from: { file: 5, rank: 5 },
+        to: { file: 5, rank: 4 },
+        pieceType: 'silver',
+        promote: true,
+      }),
+    ).toBe(false);
   });
 
   it('敵の成駒を捕獲すると生駒として持ち駒に加わり、元の局面は変更されない', () => {
@@ -441,6 +475,30 @@ describe('rules: 打ち込み・禁じ手・王手回避', () => {
     const knightDrops = getLegalDropMovesForPiece(state, 'knight');
     expect(knightDrops.every((m) => m.to.rank >= 3)).toBe(true);
     expect(knightDrops).toHaveLength(9 * 7 - 1);
+
+    // 後手側の行き所のない打ち込み禁止（歩・香: 9段禁止、桂: 8〜9段禁止）
+    const goteState = makeState(
+      [
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 1, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'gote',
+      {},
+      { pawn: 1, lance: 1, knight: 1 },
+    );
+    expect(
+      getLegalDropMovesForPiece(goteState, 'pawn').every((m) => m.to.rank <= 8),
+    ).toBe(true);
+    expect(
+      getLegalDropMovesForPiece(goteState, 'lance').every(
+        (m) => m.to.rank <= 8,
+      ),
+    ).toBe(true);
+    expect(
+      getLegalDropMovesForPiece(goteState, 'knight').every(
+        (m) => m.to.rank <= 7,
+      ),
+    ).toBe(true);
   });
 
   it('二歩を禁止するが、成駒「と」や相手歩がある筋への歩打ちは合法である', () => {
@@ -462,6 +520,24 @@ describe('rules: 打ち込み・禁じ手・王手回避', () => {
       true,
     );
     expect(pawnDrops.some((m) => m.to.file === 3 && m.to.rank === 6)).toBe(
+      true,
+    );
+
+    // 後手側の二歩禁止・と金除外
+    const goteNifuState = makeState(
+      [
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 1, rank: 1, owner: 'gote', type: 'king' },
+        { file: 6, rank: 4, owner: 'gote', type: 'pawn' },
+        { file: 7, rank: 7, owner: 'gote', type: 'pawn', promoted: true },
+      ],
+      'gote',
+      {},
+      { pawn: 1 },
+    );
+    const gotePawnDrops = getLegalDropMovesForPiece(goteNifuState, 'pawn');
+    expect(gotePawnDrops.some((m) => m.to.file === 6)).toBe(false);
+    expect(gotePawnDrops.some((m) => m.to.file === 7 && m.to.rank === 5)).toBe(
       true,
     );
   });
@@ -549,6 +625,74 @@ describe('rules: 打ち込み・禁じ手・王手回避', () => {
         promote: false,
       }),
     ).toBe(true);
+
+    // ピンされた駒しか歩を取れない場合は打ち歩詰め（禁止）
+    // 後手玉51、後手香41・61、後手金42（33先手角にピンされている）、先手金53
+    const pinnedCapturerState = makeState(
+      [
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+        { file: 4, rank: 1, owner: 'gote', type: 'lance' },
+        { file: 6, rank: 1, owner: 'gote', type: 'lance' },
+        { file: 4, rank: 2, owner: 'gote', type: 'gold' },
+        { file: 3, rank: 3, owner: 'sente', type: 'bishop' },
+        { file: 5, rank: 3, owner: 'sente', type: 'gold' },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      ],
+      'sente',
+      { pawn: 1 },
+    );
+    expect(isInCheck(pinnedCapturerState.board, 'gote')).toBe(false);
+    expect(
+      isLegalMove(pinnedCapturerState, {
+        kind: 'drop',
+        to: { file: 5, rank: 2 },
+        pieceType: 'pawn',
+      }),
+    ).toBe(false);
+
+    // 強制成りが必要な駒（後手桂27→19成）で打ち歩を取れる場合は打ち歩詰めではない（合法）
+    const forcedPromoteCaptureState = makeState(
+      [
+        { file: 1, rank: 8, owner: 'gote', type: 'king' },
+        { file: 1, rank: 7, owner: 'gote', type: 'pawn' },
+        { file: 2, rank: 8, owner: 'gote', type: 'pawn' },
+        { file: 2, rank: 7, owner: 'gote', type: 'knight' },
+        { file: 5, rank: 9, owner: 'sente', type: 'rook' },
+        { file: 9, rank: 9, owner: 'sente', type: 'king' },
+      ],
+      'sente',
+      { pawn: 1 },
+    );
+    expect(isInCheck(forcedPromoteCaptureState.board, 'gote')).toBe(false);
+    expect(
+      isLegalMove(forcedPromoteCaptureState, {
+        kind: 'drop',
+        to: { file: 1, rank: 9 },
+        pieceType: 'pawn',
+      }),
+    ).toBe(true);
+
+    // 後手側の打ち歩詰めも禁止される
+    const goteUchifuzumeState = makeState(
+      [
+        { file: 1, rank: 9, owner: 'sente', type: 'king' },
+        { file: 2, rank: 9, owner: 'sente', type: 'lance' },
+        { file: 2, rank: 8, owner: 'sente', type: 'silver' },
+        { file: 1, rank: 7, owner: 'gote', type: 'gold' },
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'gote',
+      {},
+      { pawn: 1 },
+    );
+    expect(isInCheck(goteUchifuzumeState.board, 'sente')).toBe(false);
+    expect(
+      isLegalMove(goteUchifuzumeState, {
+        kind: 'drop',
+        to: { file: 1, rank: 8 },
+        pieceType: 'pawn',
+      }),
+    ).toBe(false);
   });
 
   it('ピンされた駒の王手放置移動を禁止し、玉逃げ・王手駒取り・合駒のみ許可する', () => {
@@ -598,7 +742,25 @@ describe('rules: 打ち込み・禁じ手・王手回避', () => {
           m.to.rank === 8,
       ),
     ).toBe(false);
-    // createEmptyHands の参照維持
-    expect(createEmptyHands().sente.pawn).toBe(0);
+
+    // 両王手（飛55と角37の同時王手）では合駒・片方の駒取りが不可で玉逃げのみ合法
+    const doubleCheckState = makeState(
+      [
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 4, rank: 5, owner: 'sente', type: 'gold' },
+        { file: 5, rank: 5, owner: 'gote', type: 'rook' },
+        { file: 3, rank: 7, owner: 'gote', type: 'bishop' },
+        { file: 1, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'sente',
+      { silver: 1 },
+    );
+    const doubleCheckLegal = getAllLegalMoves(doubleCheckState);
+    expect(doubleCheckLegal.length).toBeGreaterThan(0);
+    expect(
+      doubleCheckLegal.every(
+        (m) => m.kind === 'move' && m.pieceType === 'king',
+      ),
+    ).toBe(true);
   });
 });

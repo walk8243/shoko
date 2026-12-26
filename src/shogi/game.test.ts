@@ -234,18 +234,28 @@ describe('game: 千日手・連続王手の千日手', () => {
     const base = makeState([
       { file: 5, rank: 9, owner: 'sente', type: 'king' },
       { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      { file: 5, rank: 5, owner: 'sente', type: 'pawn', promoted: false },
     ]);
     const diffTurn = { ...base, turn: 'gote' as const };
     const diffHand = makeState(
       [
         { file: 5, rank: 9, owner: 'sente', type: 'king' },
         { file: 5, rank: 1, owner: 'gote', type: 'king' },
+        { file: 5, rank: 5, owner: 'sente', type: 'pawn', promoted: false },
       ],
       'sente',
       { pawn: 1 },
     );
+    const diffPromoted = makeState([
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      { file: 5, rank: 5, owner: 'sente', type: 'pawn', promoted: true },
+    ]);
     expect(serializePositionKey(base)).not.toBe(serializePositionKey(diffTurn));
     expect(serializePositionKey(base)).not.toBe(serializePositionKey(diffHand));
+    expect(serializePositionKey(base)).not.toBe(
+      serializePositionKey(diffPromoted),
+    );
   });
 
   it('同一局面が3回までは継続し、4回目出現で通常千日手（引き分け）になる', () => {
@@ -402,6 +412,266 @@ describe('game: 千日手・連続王手の千日手', () => {
       ...checkCycle,
     ]);
     expect(session.state.turn).toBe('gote');
+    expect(session.status).toEqual({
+      type: 'perpetual_check_foul',
+      winner: 'gote',
+      loser: 'sente',
+    });
+
+    // 連続王手の千日手からの undoMove で対局中・王手状態が復元される
+    const undone = undoMove(session);
+    expect(undone.status).toEqual({ type: 'playing' });
+    expect(undone.inCheck).toBe(false);
+    expect(undone.history).toHaveLength(11);
+  });
+
+  it('後手が王手側の連続王手の千日手で後手の反則負けになる', () => {
+    // 初期局面（後手手番）: 先手玉49、後手飛57、後手玉11
+    const gotePerpetualInitial = makeState(
+      [
+        { file: 4, rank: 9, owner: 'sente', type: 'king' },
+        { file: 5, rank: 7, owner: 'gote', type: 'rook' },
+        { file: 1, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'gote',
+    );
+    const checkCycle: readonly Move[] = [
+      {
+        kind: 'move',
+        from: { file: 5, rank: 7 },
+        to: { file: 4, rank: 7 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 9 },
+        to: { file: 5, rank: 9 },
+        pieceType: 'king',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 7 },
+        to: { file: 5, rank: 7 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 5, rank: 9 },
+        to: { file: 4, rank: 9 },
+        pieceType: 'king',
+        promote: false,
+      },
+    ];
+
+    const session = playMoves(gotePerpetualInitial, [
+      ...checkCycle,
+      ...checkCycle,
+      ...checkCycle,
+    ]);
+    expect(session.status).toEqual({
+      type: 'perpetual_check_foul',
+      winner: 'sente',
+      loser: 'gote',
+    });
+  });
+
+  it('序盤の非王手手を挟んだ途中からの連続王手の千日手を正しく反則負け判定する', () => {
+    // 序盤2手（非王手）で 53飛 の位置へ進めてから、その局面を起点に連続王手サイクルに入る
+    const openingInitial = makeState([
+      { file: 4, rank: 1, owner: 'gote', type: 'king' },
+      { file: 6, rank: 4, owner: 'sente', type: 'rook' },
+      { file: 9, rank: 8, owner: 'sente', type: 'king' },
+      { file: 1, rank: 2, owner: 'gote', type: 'pawn' },
+    ]);
+    const prelude: readonly Move[] = [
+      {
+        kind: 'move',
+        from: { file: 6, rank: 4 },
+        to: { file: 5, rank: 4 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 1, rank: 2 },
+        to: { file: 1, rank: 3 },
+        pieceType: 'pawn',
+        promote: false,
+      },
+    ];
+    const checkCycle: readonly Move[] = [
+      {
+        kind: 'move',
+        from: { file: 5, rank: 4 },
+        to: { file: 4, rank: 4 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 1 },
+        to: { file: 5, rank: 1 },
+        pieceType: 'king',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 4 },
+        to: { file: 5, rank: 4 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 5, rank: 1 },
+        to: { file: 4, rank: 1 },
+        pieceType: 'king',
+        promote: false,
+      },
+    ];
+
+    const session = playMoves(openingInitial, [
+      ...prelude,
+      ...checkCycle,
+      ...checkCycle,
+      ...checkCycle,
+    ]);
+    expect(session.history).toHaveLength(14);
+    expect(session.status).toEqual({
+      type: 'perpetual_check_foul',
+      winner: 'gote',
+      loser: 'sente',
+    });
+  });
+
+  it('初回出現〜4回目出現の途中に非王手手が含まれる場合は通常千日手（引き分け）になる', () => {
+    // 1周目は非王手の往復で初期局面（2回目）へ戻り、2・3周目のみ連続王手で4回目へ到達
+    const initial = makeState([
+      { file: 4, rank: 1, owner: 'gote', type: 'king' },
+      { file: 5, rank: 4, owner: 'sente', type: 'rook' },
+      { file: 9, rank: 9, owner: 'sente', type: 'king' },
+      { file: 1, rank: 1, owner: 'gote', type: 'rook' },
+    ]);
+    const nonCheckLoop: readonly Move[] = [
+      {
+        kind: 'move',
+        from: { file: 5, rank: 4 },
+        to: { file: 6, rank: 4 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 1, rank: 1 },
+        to: { file: 2, rank: 1 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 6, rank: 4 },
+        to: { file: 5, rank: 4 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 2, rank: 1 },
+        to: { file: 1, rank: 1 },
+        pieceType: 'rook',
+        promote: false,
+      },
+    ];
+    const checkLoop: readonly Move[] = [
+      {
+        kind: 'move',
+        from: { file: 5, rank: 4 },
+        to: { file: 4, rank: 4 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 1 },
+        to: { file: 5, rank: 1 },
+        pieceType: 'king',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 4 },
+        to: { file: 5, rank: 4 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 5, rank: 1 },
+        to: { file: 4, rank: 1 },
+        pieceType: 'king',
+        promote: false,
+      },
+    ];
+
+    const session = playMoves(initial, [
+      ...nonCheckLoop,
+      ...checkLoop,
+      ...checkLoop,
+    ]);
+    expect(session.status).toEqual({ type: 'sennichite' });
+  });
+
+  it('受け側が一部の手で逆王手しても、王手側のみ全手王手なら王手側の反則負けになる', () => {
+    // 31後手角の斜線(31-42-53-64-75-86-97)に42後手玉・53先手飛・97先手玉
+    // 1. 先手飛 53→43 (王手) 2. 後手玉 42→52 (開き逆王手!) 3. 先手飛 43→53 (合駒兼王手!) 4. 後手玉 52→42 (非王手)
+    const counterCheckInitial = makeState([
+      { file: 3, rank: 1, owner: 'gote', type: 'bishop' },
+      { file: 4, rank: 2, owner: 'gote', type: 'king' },
+      { file: 5, rank: 3, owner: 'sente', type: 'rook' },
+      { file: 9, rank: 7, owner: 'sente', type: 'king' },
+    ]);
+    const cycle: readonly Move[] = [
+      {
+        kind: 'move',
+        from: { file: 5, rank: 3 },
+        to: { file: 4, rank: 3 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 2 },
+        to: { file: 5, rank: 2 },
+        pieceType: 'king',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 4, rank: 3 },
+        to: { file: 5, rank: 3 },
+        pieceType: 'rook',
+        promote: false,
+      },
+      {
+        kind: 'move',
+        from: { file: 5, rank: 2 },
+        to: { file: 4, rank: 2 },
+        pieceType: 'king',
+        promote: false,
+      },
+    ];
+
+    const session = playMoves(counterCheckInitial, [
+      ...cycle,
+      ...cycle,
+      ...cycle,
+    ]);
+    // 2手目が実際に逆王手になっていることを確認
+    expect(session.history[1]?.record.givesCheck).toBe(true);
+    expect(session.history[3]?.record.givesCheck).toBe(false);
     expect(session.status).toEqual({
       type: 'perpetual_check_foul',
       winner: 'gote',
