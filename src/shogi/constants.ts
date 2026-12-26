@@ -75,6 +75,14 @@ const PROMOTED_LABELS: Readonly<Record<PromotablePieceType, string>> = {
   pawn: 'と',
 };
 
+export function getOpponent(player: Player): Player {
+  return player === 'sente' ? 'gote' : 'sente';
+}
+
+export function isInPromotionZone(player: Player, rank: BoardRank): boolean {
+  return player === 'sente' ? rank <= 3 : rank >= 7;
+}
+
 export function isPromotablePiece(
   type: BasePieceType,
 ): type is PromotablePieceType {
