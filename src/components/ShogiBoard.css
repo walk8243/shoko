@@ -2,7 +2,7 @@
   --shogi-coord-size: clamp(18px, 2.4vh, 24px);
   --shogi-board-height: clamp(
     280px,
-    min(calc(100dvh - 188px), calc((100dvw - 660px) * 12 / 11)),
+    min(calc(100dvh - 200px), calc((100dvw - 760px) * 12 / 11)),
     620px
   );
   --shogi-board-width: calc(var(--shogi-board-height) * 11 / 12);

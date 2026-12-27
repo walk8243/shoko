@@ -48,9 +48,10 @@ const OPEN_FILTERS = [
   { name: 'SFEN 局面ファイル (*.sfen)', extensions: ['sfen'] },
 ];
 
-function extractFileName(filePath: string): string {
+export function extractFileName(filePath: string): string {
   const parts = filePath.split(/[\\/]/);
-  return parts[parts.length - 1] ?? filePath;
+  const last = parts[parts.length - 1];
+  return last !== undefined && last.length > 0 ? last : filePath;
 }
 
 export function createTauriFileIOAdapter(
@@ -110,7 +111,7 @@ export function createBrowserFileIOAdapter(): FileIOAdapter {
         link.remove();
         window.setTimeout(() => {
           URL.revokeObjectURL(url);
-        }, 0);
+        }, 1000);
       }
       return request.defaultFileName;
     },
@@ -158,7 +159,13 @@ export function createBrowserFileIOAdapter(): FileIOAdapter {
         input.addEventListener('change', onChange);
         input.addEventListener('cancel', onCancel);
         document.body.appendChild(input);
-        input.click();
+        try {
+          input.click();
+        } catch (error) {
+          settled = true;
+          cleanup();
+          reject(error);
+        }
       });
     },
   };

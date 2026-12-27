@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   defaultFileIOAdapter,
+  extractFileName,
   type FileIOAdapter,
   parseLoadedGameFile,
 } from '@/services/fileIO';
@@ -90,11 +91,6 @@ function applyLegalMoveSafely(prev: GameSession, move: Move): GameSession {
     return prev;
   }
   return playMove(prev, move);
-}
-
-function extractDisplayName(filePath: string): string {
-  const parts = filePath.split(/[\\/]/);
-  return parts[parts.length - 1] ?? filePath;
 }
 
 function formatErrorMessage(error: unknown): string {
@@ -333,32 +329,32 @@ export function useShogiGame(
   }, []);
 
   const handleNewGame = useCallback(() => {
-    if (isFileBusyRef.current) {
+    if (pendingPromotion !== null || isFileBusyRef.current) {
       return;
     }
     setSession(resetGame());
     setSelection(null);
     setPendingPromotion(null);
     setFileNotice(null);
-  }, []);
+  }, [pendingPromotion]);
 
   const handleUndo = useCallback(() => {
-    if (isFileBusyRef.current) {
+    if (pendingPromotion !== null || isFileBusyRef.current) {
       return;
     }
     setSession((prev) => undoMove(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, []);
+  }, [pendingPromotion]);
 
   const handleResign = useCallback(() => {
-    if (isFileBusyRef.current) {
+    if (pendingPromotion !== null || isFileBusyRef.current) {
       return;
     }
     setSession((prev) => resignGame(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, []);
+  }, [pendingPromotion]);
 
   const handleGoToPly = useCallback(
     (targetPly: number) => {
@@ -429,7 +425,7 @@ export function useShogiGame(
       if (savedPath !== null && isMountedRef.current) {
         setFileNotice({
           kind: 'info',
-          message: `棋譜を保存しました: ${extractDisplayName(savedPath)}`,
+          message: `棋譜を保存しました: ${extractFileName(savedPath)}`,
         });
       }
     } catch (error) {
@@ -467,7 +463,7 @@ export function useShogiGame(
       if (savedPath !== null && isMountedRef.current) {
         setFileNotice({
           kind: 'info',
-          message: `局面を保存しました: ${extractDisplayName(savedPath)}`,
+          message: `局面を保存しました: ${extractFileName(savedPath)}`,
         });
       }
     } catch (error) {

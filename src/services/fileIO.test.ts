@@ -46,7 +46,7 @@ describe('fileIO: parseLoadedGameFile', () => {
     );
     const sfenText = serializeSfen(customState, { moveNumber: 5 });
     const parsedSfen = parseLoadedGameFile({
-      name: 'position.sfen',
+      name: 'position.SFEN',
       content: sfenText,
     });
     expect(parsedSfen.history).toHaveLength(0);
@@ -128,8 +128,19 @@ describe('fileIO: createTauriFileIOAdapter', () => {
       content: 'loaded-content',
     });
 
-    // 読込キャンセル
+    // 読込成功（POSIX パスの配列返却を正規化）
+    vi.mocked(mockDeps.open).mockResolvedValueOnce(['/home/user/pos.sfen']);
+    vi.mocked(mockDeps.readTextFile).mockResolvedValueOnce('sfen-content');
+    const openedPosix = await adapter.openTextFile();
+    expect(openedPosix).toEqual({
+      name: 'pos.sfen',
+      content: 'sfen-content',
+    });
+
+    // 読込キャンセル（null および空文字）
     vi.mocked(mockDeps.open).mockResolvedValueOnce(null);
+    expect(await adapter.openTextFile()).toBeNull();
+    vi.mocked(mockDeps.open).mockResolvedValueOnce('');
     expect(await adapter.openTextFile()).toBeNull();
   });
 });
@@ -148,6 +159,7 @@ describe('fileIO: createBrowserFileIOAdapter', () => {
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => {});
 
+    vi.useFakeTimers();
     try {
       const savedName = await adapter.saveTextFile({
         content: 'test-content',
@@ -157,7 +169,14 @@ describe('fileIO: createBrowserFileIOAdapter', () => {
       expect(savedName).toBe('game.kif');
       expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
       expect(clickSpy).toHaveBeenCalledTimes(1);
+      // ダウンロード開始前に同期解放されないことを確認し、猶予時間後に解放されることを確認
+      expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(999);
+      expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-url');
     } finally {
+      vi.useRealTimers();
       createObjectUrlSpy.mockRestore();
       revokeObjectUrlSpy.mockRestore();
       clickSpy.mockRestore();
@@ -194,6 +213,21 @@ describe('fileIO: createBrowserFileIOAdapter', () => {
       expect(selected).toEqual({ name: 'pos.sfen', content: 'sfen-data' });
     } finally {
       inputSelectSpy.mockRestore();
+    }
+
+    // openTextFile: click() 例外発生時もDOMから <input> が確実にクリーンアップされる
+    const inputThrowSpy = vi
+      .spyOn(HTMLInputElement.prototype, 'click')
+      .mockImplementation(() => {
+        throw new Error('blocked by browser');
+      });
+    try {
+      await expect(adapter.openTextFile()).rejects.toThrow(
+        'blocked by browser',
+      );
+      expect(document.querySelector('input[type="file"]')).toBeNull();
+    } finally {
+      inputThrowSpy.mockRestore();
     }
   });
 });

@@ -717,13 +717,88 @@ describe('App: 棋譜一覧・再生操作・ファイル保存読込', () => {
     expect(saveMock).not.toHaveBeenCalled();
     expect(openMock).not.toHaveBeenCalled();
 
-    // 成りダイアログ表示中
+    // 成りダイアログ表示中（ブラウザ標準ダイアログ抑止の preventDefault も確認）
     fireEvent.click(getCell(container, '54'));
     fireEvent.click(getCell(container, '53'));
     expect(screen.getByRole('dialog')).toBeTruthy();
-    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    const saveEventDuringDialog = new KeyboardEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(saveEventDuringDialog);
+    expect(saveEventDuringDialog.defaultPrevented).toBe(true);
     fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
     expect(saveMock).not.toHaveBeenCalled();
     expect(openMock).not.toHaveBeenCalled();
+  });
+
+  it('ファイルダイアログ待機中は UI をロックし、多重起動とブラウザ標準ショートカットを防止する', async () => {
+    const { adapter, saveMock, openMock } = createMockFileIO();
+    let resolveSave: ((value: string | null) => void) | undefined;
+    saveMock.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    const { container } = render(<App fileIO={adapter} />);
+
+    // Ctrl+S で保存開始（Promise 待機中）
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('button', { name: '棋譜保存' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+
+    // 待機中は盤面・ヘッダー・棋譜パネルがすべてロックされる
+    expect(getCell(container, '77').disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '開く' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '新規対局' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (
+        within(screen.getByLabelText('棋譜')).getByRole('button', {
+          name: /開始局面/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // 待機中に Ctrl+S / Ctrl+O を再押下しても preventDefault されつつ二重起動されない
+    const repeatSaveEvent = new KeyboardEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    const repeatOpenEvent = new KeyboardEvent('keydown', {
+      key: 'o',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(repeatSaveEvent);
+    window.dispatchEvent(repeatOpenEvent);
+    expect(repeatSaveEvent.defaultPrevented).toBe(true);
+    expect(repeatOpenEvent.defaultPrevented).toBe(true);
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(openMock).not.toHaveBeenCalled();
+
+    // Promise 完了後にロック解除・通知表示される
+    resolveSave?.('C:\\games\\locked.kif');
+    await waitFor(() => {
+      expect(screen.getByText(/棋譜を保存しました: locked\.kif/)).toBeTruthy();
+    });
+    expect(getCell(container, '77').disabled).toBe(false);
+    expect(
+      (screen.getByRole('button', { name: '棋譜保存' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
   });
 });
