@@ -105,4 +105,20 @@
   --shogi-dialog-border: #6c4b25;
   --shogi-dialog-shadow: 0 18px 40px rgba(28, 19, 11, 0.35);
   --shogi-dialog-text: #2c2015;
+
+  /* 棋譜パネル・再生中バッジ・ファイル通知 */
+  --shogi-kifu-bg: rgba(252, 248, 240, 0.92);
+  --shogi-kifu-header-bg: #efe3cf;
+  --shogi-kifu-border: #6c4b25;
+  --shogi-kifu-row-hover-bg: #f3e8d6;
+  --shogi-kifu-row-active-bg: #2c2015;
+  --shogi-kifu-row-active-text: #fcf8f0;
+  --shogi-replay-badge-bg: #2c5e9e;
+  --shogi-replay-badge-text: #fcf8f0;
+  --shogi-notice-info-bg: #edf4fc;
+  --shogi-notice-info-border: #8cb2dc;
+  --shogi-notice-info-text: #1c3f68;
+  --shogi-notice-error-bg: #fff1ef;
+  --shogi-notice-error-border: #d9827b;
+  --shogi-notice-error-text: #8f1d18;
 }

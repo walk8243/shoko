@@ -1,18 +1,30 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  defaultFileIOAdapter,
+  type FileIOAdapter,
+  parseLoadedGameFile,
+} from '@/services/fileIO';
 import { positionsEqual } from '@/shogi/board';
 import {
   createGameSession,
+  goToEnd,
+  goToNext,
+  goToPly,
+  goToPrev,
+  goToStart,
   playMove,
   resetGame,
   resignGame,
   undoMove,
 } from '@/shogi/game';
 import { getPieceAt } from '@/shogi/initialPosition';
+import { serializeKif } from '@/shogi/kif';
 import {
   getLegalBoardMovesFrom,
   getLegalDropMovesForPiece,
   isLegalMove,
 } from '@/shogi/rules';
+import { serializeSfen } from '@/shogi/sfen';
 import type {
   BasePieceType,
   BoardPosition,
@@ -36,6 +48,11 @@ export interface PendingPromotion {
   readonly to: BoardPosition;
   readonly pieceType: BasePieceType;
   readonly owner: Player;
+}
+
+export interface FileNotice {
+  readonly kind: 'error' | 'info';
+  readonly message: string;
 }
 
 export function toCoordKey(position: BoardPosition): string {
@@ -75,13 +92,30 @@ function applyLegalMoveSafely(prev: GameSession, move: Move): GameSession {
   return playMove(prev, move);
 }
 
+function extractDisplayName(filePath: string): string {
+  const parts = filePath.split(/[\\/]/);
+  return parts[parts.length - 1] ?? filePath;
+}
+
+function formatErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export interface UseShogiGameResult {
   readonly session: GameSession;
   readonly selection: Selection | null;
   readonly pendingPromotion: PendingPromotion | null;
   readonly isGameOver: boolean;
+  readonly isViewingPast: boolean;
   readonly ply: number;
+  readonly totalPlies: number;
   readonly canUndo: boolean;
+  readonly canGoStart: boolean;
+  readonly canGoPrev: boolean;
+  readonly canGoNext: boolean;
+  readonly canGoEnd: boolean;
+  readonly isFileBusy: boolean;
+  readonly fileNotice: FileNotice | null;
   readonly lastMoveCoords: ReadonlySet<string>;
   readonly legalTargetCoords: ReadonlySet<string>;
   readonly captureTargetCoords: ReadonlySet<string>;
@@ -95,24 +129,59 @@ export interface UseShogiGameResult {
   readonly handleNewGame: () => void;
   readonly handleUndo: () => void;
   readonly handleResign: () => void;
+  readonly handleGoToPly: (ply: number) => void;
+  readonly handleGoStart: () => void;
+  readonly handleGoPrev: () => void;
+  readonly handleGoNext: () => void;
+  readonly handleGoEnd: () => void;
+  readonly handleSaveKif: () => Promise<void>;
+  readonly handleSaveSfen: () => Promise<void>;
+  readonly handleOpenFile: () => Promise<void>;
+  readonly handleDismissNotice: () => void;
 }
 
-export function useShogiGame(initialState?: GameState): UseShogiGameResult {
+export function useShogiGame(
+  initialState?: GameState,
+  fileIO: FileIOAdapter = defaultFileIOAdapter,
+): UseShogiGameResult {
   const [session, setSession] = useState<GameSession>(() =>
     createGameSession(initialState),
   );
   const [selection, setSelection] = useState<Selection | null>(null);
   const [pendingPromotion, setPendingPromotion] =
     useState<PendingPromotion | null>(null);
+  const [isFileBusy, setIsFileBusy] = useState(false);
+  const [fileNotice, setFileNotice] = useState<FileNotice | null>(null);
+
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const isFileBusyRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const isGameOver = session.status.type !== 'playing';
-  const ply = session.history.length;
+  const ply = session.currentPly;
+  const totalPlies = session.history.length;
+  const isViewingPast = ply < totalPlies;
+  const canGoStart = ply > 0;
+  const canGoPrev = ply > 0;
+  const canGoNext = ply < totalPlies;
+  const canGoEnd = ply < totalPlies;
   const canUndo =
-    session.history.length > 0 || session.status.type === 'resigned';
+    ply > 0 || (ply === totalPlies && session.finalStatus.type === 'resigned');
 
   const lastMoveCoords = useMemo<ReadonlySet<string>>(() => {
     const coords = new Set<string>();
-    const lastEntry = session.history[session.history.length - 1];
+    const lastEntry =
+      session.currentPly > 0
+        ? session.history[session.currentPly - 1]
+        : undefined;
     if (lastEntry === undefined) {
       return coords;
     }
@@ -122,7 +191,7 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
     }
     coords.add(toCoordKey(move.to));
     return coords;
-  }, [session.history]);
+  }, [session.currentPly, session.history]);
 
   const legalMovesForSelection = useMemo<readonly Move[]>(() => {
     if (isGameOver || selection === null) {
@@ -152,7 +221,7 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
 
   const handleCellClick = useCallback(
     (position: BoardPosition) => {
-      if (isGameOver || pendingPromotion !== null) {
+      if (isGameOver || pendingPromotion !== null || isFileBusyRef.current) {
         return;
       }
 
@@ -210,6 +279,7 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
       if (
         isGameOver ||
         pendingPromotion !== null ||
+        isFileBusyRef.current ||
         owner !== session.state.turn ||
         session.state.hands[owner][pieceType] <= 0
       ) {
@@ -263,22 +333,195 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
   }, []);
 
   const handleNewGame = useCallback(() => {
+    if (isFileBusyRef.current) {
+      return;
+    }
     setSession(resetGame());
     setSelection(null);
     setPendingPromotion(null);
+    setFileNotice(null);
   }, []);
 
   const handleUndo = useCallback(() => {
+    if (isFileBusyRef.current) {
+      return;
+    }
     setSession((prev) => undoMove(prev));
     setSelection(null);
     setPendingPromotion(null);
   }, []);
 
   const handleResign = useCallback(() => {
+    if (isFileBusyRef.current) {
+      return;
+    }
     setSession((prev) => resignGame(prev));
     setSelection(null);
     setPendingPromotion(null);
   }, []);
+
+  const handleGoToPly = useCallback(
+    (targetPly: number) => {
+      if (pendingPromotion !== null || isFileBusyRef.current) {
+        return;
+      }
+      setSession((prev) => goToPly(prev, targetPly));
+      setSelection(null);
+      setPendingPromotion(null);
+    },
+    [pendingPromotion],
+  );
+
+  const handleGoStart = useCallback(() => {
+    if (pendingPromotion !== null || isFileBusyRef.current) {
+      return;
+    }
+    setSession((prev) => goToStart(prev));
+    setSelection(null);
+    setPendingPromotion(null);
+  }, [pendingPromotion]);
+
+  const handleGoPrev = useCallback(() => {
+    if (pendingPromotion !== null || isFileBusyRef.current) {
+      return;
+    }
+    setSession((prev) => goToPrev(prev));
+    setSelection(null);
+    setPendingPromotion(null);
+  }, [pendingPromotion]);
+
+  const handleGoNext = useCallback(() => {
+    if (pendingPromotion !== null || isFileBusyRef.current) {
+      return;
+    }
+    setSession((prev) => goToNext(prev));
+    setSelection(null);
+    setPendingPromotion(null);
+  }, [pendingPromotion]);
+
+  const handleGoEnd = useCallback(() => {
+    if (pendingPromotion !== null || isFileBusyRef.current) {
+      return;
+    }
+    setSession((prev) => goToEnd(prev));
+    setSelection(null);
+    setPendingPromotion(null);
+  }, [pendingPromotion]);
+
+  const handleDismissNotice = useCallback(() => {
+    setFileNotice(null);
+  }, []);
+
+  const handleSaveKif = useCallback(async () => {
+    if (isFileBusyRef.current || pendingPromotion !== null) {
+      return;
+    }
+    isFileBusyRef.current = true;
+    setIsFileBusy(true);
+    setFileNotice(null);
+    try {
+      const content = serializeKif(sessionRef.current);
+      const savedPath = await fileIO.saveTextFile({
+        content,
+        defaultFileName: 'shoko.kif',
+        format: 'kif',
+      });
+      if (savedPath !== null && isMountedRef.current) {
+        setFileNotice({
+          kind: 'info',
+          message: `棋譜を保存しました: ${extractDisplayName(savedPath)}`,
+        });
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        setFileNotice({
+          kind: 'error',
+          message: `棋譜の保存に失敗しました: ${formatErrorMessage(error)}`,
+        });
+      }
+    } finally {
+      isFileBusyRef.current = false;
+      if (isMountedRef.current) {
+        setIsFileBusy(false);
+      }
+    }
+  }, [fileIO, pendingPromotion]);
+
+  const handleSaveSfen = useCallback(async () => {
+    if (isFileBusyRef.current || pendingPromotion !== null) {
+      return;
+    }
+    isFileBusyRef.current = true;
+    setIsFileBusy(true);
+    setFileNotice(null);
+    try {
+      const current = sessionRef.current;
+      const content = serializeSfen(current.state, {
+        moveNumber: current.currentPly + 1,
+      });
+      const savedPath = await fileIO.saveTextFile({
+        content,
+        defaultFileName: 'shoko.sfen',
+        format: 'sfen',
+      });
+      if (savedPath !== null && isMountedRef.current) {
+        setFileNotice({
+          kind: 'info',
+          message: `局面を保存しました: ${extractDisplayName(savedPath)}`,
+        });
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        setFileNotice({
+          kind: 'error',
+          message: `局面の保存に失敗しました: ${formatErrorMessage(error)}`,
+        });
+      }
+    } finally {
+      isFileBusyRef.current = false;
+      if (isMountedRef.current) {
+        setIsFileBusy(false);
+      }
+    }
+  }, [fileIO, pendingPromotion]);
+
+  const handleOpenFile = useCallback(async () => {
+    if (isFileBusyRef.current || pendingPromotion !== null) {
+      return;
+    }
+    isFileBusyRef.current = true;
+    setIsFileBusy(true);
+    setFileNotice(null);
+    try {
+      const loaded = await fileIO.openTextFile();
+      if (loaded === null) {
+        return;
+      }
+      const nextSession = parseLoadedGameFile(loaded);
+      if (isMountedRef.current) {
+        setSession(nextSession);
+        setSelection(null);
+        setPendingPromotion(null);
+        setFileNotice({
+          kind: 'info',
+          message: `読み込みました: ${loaded.name}`,
+        });
+      }
+    } catch (error) {
+      // 読み込み失敗時は現在の対局状態を破壊せずエラー通知のみ表示する
+      if (isMountedRef.current) {
+        setFileNotice({
+          kind: 'error',
+          message: `ファイルの読み込みに失敗しました: ${formatErrorMessage(error)}`,
+        });
+      }
+    } finally {
+      isFileBusyRef.current = false;
+      if (isMountedRef.current) {
+        setIsFileBusy(false);
+      }
+    }
+  }, [fileIO, pendingPromotion]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -302,15 +545,19 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
         !event.shiftKey
       ) {
         const key = event.key.toLowerCase();
-        if (key === 'n' || key === 'z') {
+        if (key === 'n' || key === 'z' || key === 's' || key === 'o') {
           event.preventDefault();
-          if (pendingPromotion !== null) {
+          if (pendingPromotion !== null || isFileBusyRef.current) {
             return;
           }
           if (key === 'n') {
             handleNewGame();
-          } else {
+          } else if (key === 'z') {
             handleUndo();
+          } else if (key === 's') {
+            void handleSaveKif();
+          } else {
+            void handleOpenFile();
           }
         }
       }
@@ -323,6 +570,8 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
   }, [
     handleCancelPromotion,
     handleNewGame,
+    handleOpenFile,
+    handleSaveKif,
     handleUndo,
     pendingPromotion,
     selection,
@@ -333,8 +582,16 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
     selection,
     pendingPromotion,
     isGameOver,
+    isViewingPast,
     ply,
+    totalPlies,
     canUndo,
+    canGoStart,
+    canGoPrev,
+    canGoNext,
+    canGoEnd,
+    isFileBusy,
+    fileNotice,
     lastMoveCoords,
     legalTargetCoords,
     captureTargetCoords,
@@ -345,5 +602,14 @@ export function useShogiGame(initialState?: GameState): UseShogiGameResult {
     handleNewGame,
     handleUndo,
     handleResign,
+    handleGoToPly,
+    handleGoStart,
+    handleGoPrev,
+    handleGoNext,
+    handleGoEnd,
+    handleSaveKif,
+    handleSaveSfen,
+    handleOpenFile,
+    handleDismissNotice,
   };
 }

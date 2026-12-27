@@ -1,12 +1,15 @@
+import { KifuPanel } from '@/components/KifuPanel';
 import { PieceStand } from '@/components/PieceStand';
 import { PromotionDialog } from '@/components/PromotionDialog';
 import { ShogiBoard } from '@/components/ShogiBoard';
 import { useShogiGame } from '@/hooks/useShogiGame';
+import type { FileIOAdapter } from '@/services/fileIO';
 import { PLAYER_LABELS } from '@/shogi/constants';
 import type { GameState, GameStatus } from '@/shogi/types';
 
 export interface AppProps {
   readonly initialState?: GameState | undefined;
+  readonly fileIO?: FileIOAdapter | undefined;
 }
 
 function formatGameResult(status: GameStatus): string | null {
@@ -30,14 +33,22 @@ function formatGameResult(status: GameStatus): string | null {
   }
 }
 
-export function App({ initialState }: AppProps) {
+export function App({ initialState, fileIO }: AppProps) {
   const {
     session,
     selection,
     pendingPromotion,
     isGameOver,
+    isViewingPast,
     ply,
+    totalPlies,
     canUndo,
+    canGoStart,
+    canGoPrev,
+    canGoNext,
+    canGoEnd,
+    isFileBusy,
+    fileNotice,
     lastMoveCoords,
     legalTargetCoords,
     captureTargetCoords,
@@ -48,12 +59,22 @@ export function App({ initialState }: AppProps) {
     handleNewGame,
     handleUndo,
     handleResign,
-  } = useShogiGame(initialState);
+    handleGoToPly,
+    handleGoStart,
+    handleGoPrev,
+    handleGoNext,
+    handleGoEnd,
+    handleSaveKif,
+    handleSaveSfen,
+    handleOpenFile,
+    handleDismissNotice,
+  } = useShogiGame(initialState, fileIO);
 
   const currentTurn = PLAYER_LABELS[session.state.turn];
   const resultMessage = formatGameResult(session.status);
   const isPromotionOpen = pendingPromotion !== null;
-  const isBoardLocked = isGameOver || isPromotionOpen;
+  const isUiLocked = isPromotionOpen || isFileBusy;
+  const isBoardLocked = isGameOver || isUiLocked;
   const selectedBoardPosition =
     selection?.kind === 'board' ? selection.position : null;
   const goteSelectedPiece =
@@ -77,6 +98,11 @@ export function App({ initialState }: AppProps) {
             <span className="app-header__ply" data-testid="ply-counter">
               {ply}手目
             </span>
+            {isViewingPast ? (
+              <span className="app-header__replay">
+                再生中（全{totalPlies}手）
+              </span>
+            ) : null}
             {session.inCheck && !isGameOver ? (
               <span className="app-header__check" role="status">
                 王手
@@ -89,7 +115,41 @@ export function App({ initialState }: AppProps) {
           <button
             type="button"
             className="app-button"
-            disabled={!canUndo || isPromotionOpen}
+            disabled={isUiLocked}
+            title="棋譜・局面を開く (Ctrl+O)"
+            onClick={() => {
+              void handleOpenFile();
+            }}
+          >
+            開く
+          </button>
+          <button
+            type="button"
+            className="app-button"
+            disabled={isUiLocked}
+            title="棋譜を保存 (Ctrl+S)"
+            onClick={() => {
+              void handleSaveKif();
+            }}
+          >
+            棋譜保存
+          </button>
+          <button
+            type="button"
+            className="app-button"
+            disabled={isUiLocked}
+            title="現在の局面を保存 (.sfen)"
+            onClick={() => {
+              void handleSaveSfen();
+            }}
+          >
+            局面保存
+          </button>
+          <span className="app-header__divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="app-button"
+            disabled={!canUndo || isUiLocked}
             title="一手戻る (Ctrl+Z)"
             onClick={handleUndo}
           >
@@ -106,7 +166,7 @@ export function App({ initialState }: AppProps) {
           <button
             type="button"
             className="app-button"
-            disabled={isPromotionOpen}
+            disabled={isUiLocked}
             title="新規対局 (Ctrl+N)"
             onClick={handleNewGame}
           >
@@ -114,6 +174,24 @@ export function App({ initialState }: AppProps) {
           </button>
         </div>
       </header>
+
+      {fileNotice !== null ? (
+        <div
+          className={`file-notice file-notice--${fileNotice.kind}`}
+          role={fileNotice.kind === 'error' ? 'alert' : 'status'}
+          aria-live={fileNotice.kind === 'error' ? 'assertive' : 'polite'}
+        >
+          <span>{fileNotice.message}</span>
+          <button
+            type="button"
+            className="file-notice__close"
+            aria-label="通知を閉じる"
+            onClick={handleDismissNotice}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {resultMessage !== null ? (
         <div className="game-result-banner" role="status" aria-live="assertive">
@@ -148,6 +226,21 @@ export function App({ initialState }: AppProps) {
           onPieceSelect={(pieceType) =>
             handleHandPieceClick('sente', pieceType)
           }
+        />
+        <KifuPanel
+          history={session.history}
+          currentPly={session.currentPly}
+          finalStatus={session.finalStatus}
+          disabled={isUiLocked}
+          canGoStart={canGoStart}
+          canGoPrev={canGoPrev}
+          canGoNext={canGoNext}
+          canGoEnd={canGoEnd}
+          onSelectPly={handleGoToPly}
+          onGoStart={handleGoStart}
+          onGoPrev={handleGoPrev}
+          onGoNext={handleGoNext}
+          onGoEnd={handleGoEnd}
         />
       </main>
 

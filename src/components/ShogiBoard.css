@@ -2,7 +2,7 @@
   --shogi-coord-size: clamp(18px, 2.4vh, 24px);
   --shogi-board-height: clamp(
     280px,
-    min(calc(100dvh - 188px), calc((100dvw - 440px) * 12 / 11)),
+    min(calc(100dvh - 188px), calc((100dvw - 660px) * 12 / 11)),
     620px
   );
   --shogi-board-width: calc(var(--shogi-board-height) * 11 / 12);
@@ -141,6 +141,16 @@
   font-weight: 600;
   line-height: 1;
   user-select: none;
+}
+
+@media (max-width: 1080px) {
+  .shogi-board-frame {
+    --shogi-board-height: clamp(
+      260px,
+      min(calc(100dvh - 280px), calc((100dvw - 420px) * 12 / 11)),
+      540px
+    );
+  }
 }
 
 @media (max-width: 820px) {
