@@ -2,12 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { serializePositionKey } from './board';
 import {
   createGameSession,
+  createGameSessionFromSfen,
+  goToEnd,
+  goToNext,
+  goToPly,
+  goToPrev,
+  goToStart,
   playMove,
   resetGame,
   resignGame,
   undoMove,
 } from './game';
-import { getPieceAt } from './initialPosition';
+import { createInitialGameState, getPieceAt } from './initialPosition';
+import { INITIAL_SFEN, serializeSfen } from './sfen';
 import { makeState } from './testHelpers';
 import type { GameState, Move } from './types';
 
@@ -611,5 +618,236 @@ describe('game: 千日手・連続王手の千日手', () => {
       winner: 'gote',
       loser: 'sente',
     });
+  });
+});
+
+describe('game: 履歴カーソル・非破壊再生・SFENセッション生成', () => {
+  const openingMoves: readonly Move[] = [
+    {
+      kind: 'move',
+      from: { file: 7, rank: 7 },
+      to: { file: 7, rank: 6 },
+      pieceType: 'pawn',
+      promote: false,
+    },
+    {
+      kind: 'move',
+      from: { file: 3, rank: 3 },
+      to: { file: 3, rank: 4 },
+      pieceType: 'pawn',
+      promote: false,
+    },
+    {
+      kind: 'move',
+      from: { file: 8, rank: 8 },
+      to: { file: 2, rank: 2 },
+      pieceType: 'bishop',
+      promote: true,
+    },
+    {
+      kind: 'move',
+      from: { file: 3, rank: 1 },
+      to: { file: 2, rank: 2 },
+      pieceType: 'silver',
+      promote: false,
+    },
+  ];
+
+  it('goToStart / goToPrev / goToNext / goToEnd / goToPly が履歴を破壊せずに任意局面を復元する', () => {
+    const initial = createGameSession();
+    expect(initial.currentPly).toBe(0);
+    expect(initial.finalStatus).toEqual({ type: 'playing' });
+    expect(serializePositionKey(initial.initialState)).toBe(
+      initial.initialPositionKey,
+    );
+
+    const progressed = playMoves(initial.initialState, openingMoves);
+    expect(progressed.history).toHaveLength(4);
+    expect(progressed.currentPly).toBe(4);
+    expect(progressed.history[2]?.stateAfter).toBeDefined();
+
+    // 範囲外・NaN・同一手数の境界動作
+    expect(goToNext(progressed)).toBe(progressed);
+    expect(goToEnd(progressed)).toBe(progressed);
+    expect(goToPly(progressed, 4)).toBe(progressed);
+    expect(goToPly(progressed, Number.NaN)).toBe(progressed);
+
+    // 2手目へジャンプ（履歴は4手のまま維持される）
+    const atPly2 = goToPly(progressed, 2);
+    expect(atPly2.currentPly).toBe(2);
+    expect(atPly2.history).toHaveLength(4);
+    expect(atPly2.state.turn).toBe('sente');
+    expect(getPieceAt(atPly2.state.board, { file: 7, rank: 6 })?.type).toBe(
+      'pawn',
+    );
+    expect(getPieceAt(atPly2.state.board, { file: 3, rank: 4 })?.type).toBe(
+      'pawn',
+    );
+    expect(getPieceAt(atPly2.state.board, { file: 8, rank: 8 })?.type).toBe(
+      'bishop',
+    );
+    expect(atPly2.state.hands.sente.bishop).toBe(0);
+
+    // 3手目（角成り捕獲直後）へ進む
+    const atPly3 = goToNext(atPly2);
+    expect(atPly3.currentPly).toBe(3);
+    expect(atPly3.state.turn).toBe('gote');
+    expect(atPly3.state.hands.sente.bishop).toBe(1);
+    expect(getPieceAt(atPly3.state.board, { file: 2, rank: 2 })).toEqual({
+      owner: 'sente',
+      type: 'bishop',
+      promoted: true,
+    });
+
+    // 小数・負数・Infinity・上限超過のクランプ
+    const backToStart = goToPly(atPly3, -5);
+    expect(backToStart.currentPly).toBe(0);
+    expect(serializePositionKey(backToStart.state)).toBe(
+      progressed.initialPositionKey,
+    );
+    expect(goToStart(atPly3).currentPly).toBe(0);
+    expect(goToPrev(backToStart)).toBe(backToStart);
+    expect(goToPly(atPly2, 2.9).currentPly).toBe(2);
+    expect(goToPly(atPly2, -0).currentPly).toBe(0);
+    expect(goToPly(atPly2, Number.NEGATIVE_INFINITY).currentPly).toBe(0);
+    expect(goToPly(backToStart, Number.POSITIVE_INFINITY).currentPly).toBe(4);
+    expect(goToPly(backToStart, 99).currentPly).toBe(4);
+    expect(goToEnd(backToStart).state).toBe(progressed.state);
+  });
+
+  it('終局後の過去局面再生中は status が playing になり、最終手へ戻ると finalStatus が復元される', () => {
+    const preMateState = makeState(
+      [
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+        { file: 5, rank: 3, owner: 'sente', type: 'gold' },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      ],
+      'sente',
+      { gold: 1 },
+    );
+
+    const mateSession = playMove(createGameSession(preMateState), {
+      kind: 'drop',
+      to: { file: 5, rank: 2 },
+      pieceType: 'gold',
+    });
+    expect(mateSession.status).toEqual({ type: 'checkmate', winner: 'sente' });
+    expect(mateSession.finalStatus).toEqual({
+      type: 'checkmate',
+      winner: 'sente',
+    });
+
+    const atStart = goToStart(mateSession);
+    expect(atStart.currentPly).toBe(0);
+    expect(atStart.inCheck).toBe(false);
+    expect(atStart.status).toEqual({ type: 'playing' });
+    expect(atStart.finalStatus).toEqual({ type: 'checkmate', winner: 'sente' });
+
+    const backAtEnd = goToEnd(atStart);
+    expect(backAtEnd.currentPly).toBe(1);
+    expect(backAtEnd.inCheck).toBe(true);
+    expect(backAtEnd.status).toEqual({ type: 'checkmate', winner: 'sente' });
+  });
+
+  it('過去局面から playMove すると以降の履歴が切り捨てられ、新手順として対局続行できる', () => {
+    const progressed = playMoves(createInitialGameState(), openingMoves);
+    const atPly1 = goToPly(progressed, 1);
+
+    // 1手目から別手順（8四歩）を指す
+    const branched = playMove(atPly1, {
+      kind: 'move',
+      from: { file: 8, rank: 3 },
+      to: { file: 8, rank: 4 },
+      pieceType: 'pawn',
+      promote: false,
+    });
+    expect(branched.history).toHaveLength(2);
+    expect(branched.currentPly).toBe(2);
+    expect(branched.history[0]?.record.move).toEqual(openingMoves[0]);
+    expect(branched.history[1]?.record.move).toEqual({
+      kind: 'move',
+      from: { file: 8, rank: 3 },
+      to: { file: 8, rank: 4 },
+      pieceType: 'pawn',
+      promote: false,
+    });
+    expect(branched.history[1]?.record.ply).toBe(2);
+    expect(branched.status).toEqual({ type: 'playing' });
+    expect(branched.finalStatus).toEqual({ type: 'playing' });
+  });
+
+  it('過去局面での undoMove と resignGame が履歴を切り詰めて整合動作する', () => {
+    const progressed = resignGame(
+      playMoves(createInitialGameState(), openingMoves),
+    );
+    expect(progressed.finalStatus).toEqual({
+      type: 'resigned',
+      winner: 'gote',
+      loser: 'sente',
+    });
+
+    // 最終手での undoMove は投了取消のみ（手数4維持）
+    const cancelResign = undoMove(progressed);
+    expect(cancelResign.currentPly).toBe(4);
+    expect(cancelResign.history).toHaveLength(4);
+    expect(cancelResign.status).toEqual({ type: 'playing' });
+    expect(cancelResign.finalStatus).toEqual({ type: 'playing' });
+
+    // 過去局面（2手目）での undoMove は 1手目まで切り詰めて playing に戻す
+    const atPly2 = goToPly(progressed, 2);
+    const undoneFromPast = undoMove(atPly2);
+    expect(undoneFromPast.currentPly).toBe(1);
+    expect(undoneFromPast.history).toHaveLength(1);
+    expect(undoneFromPast.status).toEqual({ type: 'playing' });
+    expect(undoneFromPast.finalStatus).toEqual({ type: 'playing' });
+
+    // 0手目に移動して undoMove は no-op
+    const atStart = goToStart(progressed);
+    expect(undoMove(atStart)).toBe(atStart);
+
+    // 過去局面（2手目）での resignGame は 2手目以降を切り詰めて投了にする
+    const resignedAtPast = resignGame(atPly2);
+    expect(resignedAtPast.history).toHaveLength(2);
+    expect(resignedAtPast.currentPly).toBe(2);
+    expect(resignedAtPast.status).toEqual({
+      type: 'resigned',
+      winner: 'gote',
+      loser: 'sente',
+    });
+    expect(resignedAtPast.finalStatus).toEqual({
+      type: 'resigned',
+      winner: 'gote',
+      loser: 'sente',
+    });
+  });
+
+  it('createGameSessionFromSfen が平手・任意局面（王手/詰み含む）を正しく構築し不正文字列で例外を送出する', () => {
+    const hirate = createGameSessionFromSfen(INITIAL_SFEN);
+    expect(serializePositionKey(hirate.state)).toBe(
+      createGameSession().initialPositionKey,
+    );
+    expect(hirate.currentPly).toBe(0);
+
+    const mateState = makeState([
+      { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      { file: 5, rank: 2, owner: 'sente', type: 'gold' },
+      { file: 5, rank: 3, owner: 'sente', type: 'gold' },
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+    ]);
+    const mateGoteTurn = { ...mateState, turn: 'gote' as const };
+    const mateSession = createGameSessionFromSfen(serializeSfen(mateGoteTurn));
+    expect(mateSession.inCheck).toBe(true);
+    expect(mateSession.status).toEqual({ type: 'checkmate', winner: 'sente' });
+    expect(mateSession.finalStatus).toEqual({
+      type: 'checkmate',
+      winner: 'sente',
+    });
+    // 初期局面詰みセッションでの goToPly / undoMove / resignGame は安全に状態維持される
+    expect(goToPly(mateSession, 0)).toBe(mateSession);
+    expect(goToPly(mateSession, 5)).toBe(mateSession);
+    expect(undoMove(mateSession)).toBe(mateSession);
+    expect(resignGame(mateSession)).toBe(mateSession);
+
+    expect(() => createGameSessionFromSfen('invalid-sfen')).toThrowError();
   });
 });

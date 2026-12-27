@@ -7,6 +7,7 @@ import {
   isInCheck,
   isLegalMove,
 } from './rules';
+import { parseSfen } from './sfen';
 import type {
   GameSession,
   GameState,
@@ -19,23 +20,52 @@ import type {
 
 const REPETITION_THRESHOLD = 4;
 
+function resolvePositionSnapshot(
+  initialState: GameState,
+  history: readonly HistoryEntry[],
+  ply: number,
+): { readonly state: GameState; readonly inCheck: boolean } {
+  if (ply === 0) {
+    return {
+      state: initialState,
+      inCheck: isInCheck(initialState.board, initialState.turn),
+    };
+  }
+  const entry = history[ply - 1];
+  if (entry === undefined) {
+    throw new Error(`History entry not found for ply ${ply}.`);
+  }
+  return {
+    state: entry.stateAfter,
+    inCheck: entry.inCheckAfter,
+  };
+}
+
 export function createGameSession(
   initialState: GameState = createInitialGameState(),
 ): GameSession {
   const initialPositionKey = serializePositionKey(initialState);
   const inCheck = isInCheck(initialState.board, initialState.turn);
-  const status: GameStatus =
+  const finalStatus: GameStatus =
     getAllLegalMoves(initialState).length === 0
       ? { type: 'checkmate', winner: getOpponent(initialState.turn) }
       : { type: 'playing' };
 
   return {
+    initialState,
     state: initialState,
-    status,
+    status: finalStatus,
+    finalStatus,
     inCheck,
     history: [],
+    currentPly: 0,
     initialPositionKey,
   };
+}
+
+export function createGameSessionFromSfen(sfen: string): GameSession {
+  const { state } = parseSfen(sfen);
+  return createGameSession(state);
 }
 
 function resolveRepetitionStatus(
@@ -97,6 +127,12 @@ export function playMove(session: GameSession, move: Move): GameSession {
     throw new Error('Attempted to play an illegal move.');
   }
 
+  // 過去局面で指した場合は以降の履歴を切り捨てて新手順として続行する
+  const baseHistory =
+    session.currentPly < session.history.length
+      ? session.history.slice(0, session.currentPly)
+      : session.history;
+
   const player = session.state.turn;
   const {
     state: nextState,
@@ -105,7 +141,7 @@ export function playMove(session: GameSession, move: Move): GameSession {
   } = applyMoveToState(session.state, move);
   const givesCheck = isInCheck(nextState.board, nextState.turn);
   const positionKeyAfter = serializePositionKey(nextState);
-  const ply = session.history.length + 1;
+  const ply = baseHistory.length + 1;
 
   const record: MoveRecord = {
     move,
@@ -118,10 +154,11 @@ export function playMove(session: GameSession, move: Move): GameSession {
   const entry: HistoryEntry = {
     record,
     stateBefore: session.state,
+    stateAfter: nextState,
     positionKeyAfter,
     inCheckAfter: givesCheck,
   };
-  const nextHistory = [...session.history, entry];
+  const nextHistory = [...baseHistory, entry];
 
   let nextStatus: GameStatus = { type: 'playing' };
   if (getAllLegalMoves(nextState).length === 0) {
@@ -138,41 +175,92 @@ export function playMove(session: GameSession, move: Move): GameSession {
   }
 
   return {
+    initialState: session.initialState,
     state: nextState,
     status: nextStatus,
+    finalStatus: nextStatus,
     inCheck: givesCheck,
     history: nextHistory,
+    currentPly: nextHistory.length,
     initialPositionKey: session.initialPositionKey,
   };
 }
 
+/** 履歴および finalStatus を破壊せずに指定手数へ表示カーソルを移動する */
+export function goToPly(session: GameSession, ply: number): GameSession {
+  const targetPly = Number.isNaN(ply)
+    ? session.currentPly
+    : Math.max(0, Math.min(session.history.length, Math.trunc(ply)));
+  if (targetPly === session.currentPly) {
+    return session;
+  }
+
+  const { state, inCheck } = resolvePositionSnapshot(
+    session.initialState,
+    session.history,
+    targetPly,
+  );
+  const status: GameStatus =
+    targetPly === session.history.length
+      ? session.finalStatus
+      : { type: 'playing' };
+
+  return {
+    ...session,
+    state,
+    status,
+    inCheck,
+    currentPly: targetPly,
+  };
+}
+
+export function goToStart(session: GameSession): GameSession {
+  return goToPly(session, 0);
+}
+
+export function goToPrev(session: GameSession): GameSession {
+  return goToPly(session, session.currentPly - 1);
+}
+
+export function goToNext(session: GameSession): GameSession {
+  return goToPly(session, session.currentPly + 1);
+}
+
+export function goToEnd(session: GameSession): GameSession {
+  return goToPly(session, session.history.length);
+}
+
 export function undoMove(session: GameSession): GameSession {
-  if (session.status.type === 'resigned') {
+  if (
+    session.currentPly === session.history.length &&
+    session.finalStatus.type === 'resigned'
+  ) {
     return {
       ...session,
       status: { type: 'playing' },
+      finalStatus: { type: 'playing' },
     };
   }
-  if (session.history.length === 0) {
+  if (session.currentPly === 0) {
     return session;
   }
 
-  const lastEntry = session.history[session.history.length - 1];
-  if (lastEntry === undefined) {
-    return session;
-  }
-  const nextHistory = session.history.slice(0, -1);
-  const prevEntry = nextHistory[nextHistory.length - 1];
-  const inCheck =
-    prevEntry !== undefined
-      ? prevEntry.inCheckAfter
-      : isInCheck(lastEntry.stateBefore.board, lastEntry.stateBefore.turn);
+  const targetPly = session.currentPly - 1;
+  const nextHistory = session.history.slice(0, targetPly);
+  const { state, inCheck } = resolvePositionSnapshot(
+    session.initialState,
+    nextHistory,
+    targetPly,
+  );
 
   return {
-    state: lastEntry.stateBefore,
+    initialState: session.initialState,
+    state,
     status: { type: 'playing' },
+    finalStatus: { type: 'playing' },
     inCheck,
     history: nextHistory,
+    currentPly: targetPly,
     initialPositionKey: session.initialPositionKey,
   };
 }
@@ -184,13 +272,20 @@ export function resignGame(
   if (session.status.type !== 'playing') {
     return session;
   }
+  const nextHistory =
+    session.currentPly < session.history.length
+      ? session.history.slice(0, session.currentPly)
+      : session.history;
+  const resignedStatus: GameStatus = {
+    type: 'resigned',
+    winner: getOpponent(loser),
+    loser,
+  };
   return {
     ...session,
-    status: {
-      type: 'resigned',
-      winner: getOpponent(loser),
-      loser,
-    },
+    history: nextHistory,
+    status: resignedStatus,
+    finalStatus: resignedStatus,
   };
 }
 
