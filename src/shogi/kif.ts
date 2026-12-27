@@ -18,6 +18,7 @@ import {
   createInitialGameState,
   positionToIndices,
 } from './initialPosition';
+import { getPromotionOption } from './rules';
 import type {
   BasePieceType,
   Board,
@@ -211,24 +212,35 @@ const CONSUMPTION_TIME_SUFFIX =
 const DROP_MOVE_PATTERN =
   /^([１-９1-9][一二三四五六七八九])(飛|角|金|銀|桂|香|歩)打$/;
 const BOARD_MOVE_PATTERN =
-  /^(同[　 ]?|[１-９1-9][一二三四五六七八九])(成銀|成桂|成香|龍|竜|馬|全|圭|杏|と|玉|王|飛|角|金|銀|桂|香|歩)(成)?\((\d)(\d)\)$/;
+  /^(同(?:　| {1,2})?|[１-９1-9][一二三四五六七八九])(成銀|成桂|成香|龍|竜|馬|全|圭|杏|と|玉|王|飛|角|金|銀|桂|香|歩)(不成|成)?\((\d)(\d)\)$/;
 const BOD_ROW_PATTERN = /^\|(.+)\|([一二三四五六七八九])\s*$/;
-const BOD_FILE_HEADER_PATTERN = /^[１-９1-9](?:\s+[１-９1-9]){8}$/;
+const BOD_FILE_HEADER_PATTERN =
+  /^[９9]\s+[８8]\s+[７7]\s+[６6]\s+[５5]\s+[４4]\s+[３3]\s+[２2]\s+[１1]$/;
 const BOD_BORDER_PATTERN = /^\+-+\+$/;
 const MOVES_HEADER_PATTERN = /^手数-+指手/;
-const MOVE_LINE_PATTERN = /^\s*(\d+)\s+(.+)$/;
+const MOVE_LINE_PATTERN = /^\s*([1-9]\d*)\s+(.+)$/;
+const SUMMARY_LINE_PATTERN =
+  /^まで\s*(\d+)\s*手で(先手の勝ち|後手の勝ち|先手の反則勝ち|後手の反則勝ち|先手の反則負け|後手の反則負け|千日手|詰み)$/;
 const HEADER_KV_PATTERN = /^([^：:]+)[：:](.*)$/;
 const HAND_TOKEN_PATTERN = /^(飛|角|金|銀|桂|香|歩)([一二三四五六七八九十]+)?$/;
 
 function getKifPieceLabel(type: BasePieceType, promoted: boolean): string {
-  if (promoted && isPromotablePiece(type)) {
+  if (promoted) {
+    if (!isPromotablePiece(type)) {
+      throw new Error(`Invalid piece state: "${type}" cannot be promoted.`);
+    }
     return PROMOTED_KIF_LABELS[type];
   }
   return UNPROMOTED_KIF_LABELS[type];
 }
 
 function getBodPieceLabel(piece: Piece): string {
-  if (piece.promoted && isPromotablePiece(piece.type)) {
+  if (piece.promoted) {
+    if (!isPromotablePiece(piece.type)) {
+      throw new Error(
+        `Invalid piece state: "${piece.type}" cannot be promoted.`,
+      );
+    }
     return PROMOTED_BOD_LABELS[piece.type];
   }
   return UNPROMOTED_KIF_LABELS[piece.type];
@@ -261,7 +273,19 @@ function formatMoveBody(
 
   const dest = formatDestination(move.to, previousTo);
   const pieceLabel = getKifPieceLabel(move.pieceType, record.wasPromotedBefore);
-  const promoteSuffix = move.promote ? '成' : '';
+  const promoteSuffix = move.promote
+    ? '成'
+    : getPromotionOption(
+          {
+            owner: record.player,
+            type: move.pieceType,
+            promoted: record.wasPromotedBefore,
+          },
+          move.from,
+          move.to,
+        ) === 'optional'
+      ? '不成'
+      : '';
   const fromSuffix = includeFromSquare
     ? `(${move.from.file}${move.from.rank})`
     : '';
@@ -478,13 +502,17 @@ function parseBodHands(rawValue: string, label: string): HandCounts {
     }
     seen.add(pieceType);
 
-    const count = countStr === undefined ? 1 : parseKanjiCount(countStr);
-    if (count === null || !Number.isSafeInteger(count) || count < 1) {
-      throw new Error(
-        `Invalid KIF BOD hand count "${countStr}" for "${pieceLabel}" in "${label}".`,
-      );
+    if (countStr === undefined) {
+      counts[pieceType] = 1;
+    } else {
+      const count = parseKanjiCount(countStr);
+      if (count === null || !Number.isSafeInteger(count) || count < 2) {
+        throw new Error(
+          `Invalid KIF BOD hand count "${countStr}" for "${pieceLabel}" in "${label}".`,
+        );
+      }
+      counts[pieceType] = count;
     }
-    counts[pieceType] = count;
   }
 
   return counts;
@@ -630,6 +658,14 @@ function parseMoveEntry(
       `Invalid KIF move "${rawMoveBody}" at ply ${ply}: piece at (${from.file}, ${from.rank}) is already promoted.`,
     );
   }
+  if (
+    promoteStr === '不成' &&
+    getPromotionOption(actualPiece, from, to) !== 'optional'
+  ) {
+    throw new Error(
+      `Invalid KIF move "${rawMoveBody}" at ply ${ply}: "不成" is only allowed when promotion is optional.`,
+    );
+  }
 
   return {
     kind: 'move',
@@ -681,6 +717,62 @@ function applyTerminalWord(
   }
 }
 
+function validateSummaryLine(
+  session: GameSession,
+  declaredCount: number,
+  outcome: string,
+): void {
+  if (
+    !Number.isSafeInteger(declaredCount) ||
+    declaredCount !== session.history.length
+  ) {
+    throw new Error(
+      `Invalid KIF summary: move count ${declaredCount} does not match played moves (${session.history.length}).`,
+    );
+  }
+
+  const { finalStatus } = session;
+  let valid = false;
+  switch (outcome) {
+    case '先手の勝ち':
+      valid =
+        finalStatus.type !== 'playing' &&
+        finalStatus.type !== 'sennichite' &&
+        finalStatus.winner === 'sente';
+      break;
+    case '後手の勝ち':
+      valid =
+        finalStatus.type !== 'playing' &&
+        finalStatus.type !== 'sennichite' &&
+        finalStatus.winner === 'gote';
+      break;
+    case '先手の反則勝ち':
+    case '後手の反則負け':
+      valid =
+        finalStatus.type === 'perpetual_check_foul' &&
+        finalStatus.winner === 'sente';
+      break;
+    case '後手の反則勝ち':
+    case '先手の反則負け':
+      valid =
+        finalStatus.type === 'perpetual_check_foul' &&
+        finalStatus.winner === 'gote';
+      break;
+    case '千日手':
+      valid = finalStatus.type === 'sennichite';
+      break;
+    case '詰み':
+      valid = finalStatus.type === 'checkmate';
+      break;
+  }
+
+  if (!valid) {
+    throw new Error(
+      `Invalid KIF summary "まで${declaredCount}手で${outcome}": inconsistent with final status "${finalStatus.type}".`,
+    );
+  }
+}
+
 const KNOWN_TERMINAL_WORDS: ReadonlySet<string> = new Set([
   '投了',
   '詰み',
@@ -704,9 +796,8 @@ export function parseKif(kifText: string): GameSession {
   let hasHandicapHirate = false;
   let hasHandicapOther = false;
   let hasBod = false;
-  let hasMovesHeader = false;
+  let hasBodFileHeader = false;
   let inMovesSection = false;
-  let sawMoveOrTerminal = false;
 
   let goteHand: HandCounts | null = null;
   let senteHand: HandCounts | null = null;
@@ -719,10 +810,12 @@ export function parseKif(kifText: string): GameSession {
   let expectedPly = 1;
   let previousTo: BoardPosition | null = null;
   let terminalSeen = false;
+  let summarySeen = false;
 
   const buildInitialSession = (): GameSession => {
     const anyBodMarker =
       hasBod ||
+      hasBodFileHeader ||
       goteHand !== null ||
       senteHand !== null ||
       bodBorderCount > 0 ||
@@ -785,22 +878,38 @@ export function parseKif(kifText: string): GameSession {
 
     if (!inMovesSection) {
       if (MOVES_HEADER_PATTERN.test(trimmed)) {
-        hasMovesHeader = true;
         inMovesSection = true;
         continue;
       }
 
       if (BOD_BORDER_PATTERN.test(trimmed)) {
         bodBorderCount += 1;
+        if (bodBorderCount === 2 && bodRowCount !== 9) {
+          throw new Error(
+            `Invalid KIF BOD: expected 9 board ranks before closing border, got ${bodRowCount}.`,
+          );
+        }
+        if (bodBorderCount > 2) {
+          throw new Error('Invalid KIF BOD: unexpected extra board border.');
+        }
         continue;
       }
 
       if (BOD_FILE_HEADER_PATTERN.test(trimmed)) {
+        if (hasBodFileHeader) {
+          throw new Error('Invalid KIF BOD: duplicate file header.');
+        }
+        hasBodFileHeader = true;
         continue;
       }
 
       const bodRowMatch = BOD_ROW_PATTERN.exec(rawLine.trimEnd());
       if (bodRowMatch !== null) {
+        if (bodBorderCount !== 1) {
+          throw new Error(
+            'Invalid KIF BOD: board ranks must appear between the two borders.',
+          );
+        }
         const content = bodRowMatch[1];
         const rankChar = bodRowMatch[2];
         if (content === undefined || rankChar === undefined) {
@@ -813,6 +922,11 @@ export function parseKif(kifText: string): GameSession {
         const rankIndex = rankNum - 1;
         if (bodRows[rankIndex] !== null) {
           throw new Error(`Invalid KIF BOD: duplicate rank "${rankChar}".`);
+        }
+        if (rankNum !== bodRowCount + 1) {
+          throw new Error(
+            `Invalid KIF BOD: unexpected rank "${rankChar}" at row ${bodRowCount + 1}.`,
+          );
         }
         bodRows[rankIndex] = parseBodRow(content, rankChar);
         bodRowCount += 1;
@@ -834,6 +948,9 @@ export function parseKif(kifText: string): GameSession {
         const value = kvMatch[2]?.trim() ?? '';
 
         if (key === '手合割') {
+          if (hasHandicapHirate || hasHandicapOther) {
+            throw new Error('Invalid KIF: duplicate "手合割" header.');
+          }
           if (value === '平手') {
             hasHandicapHirate = true;
             continue;
@@ -876,6 +993,25 @@ export function parseKif(kifText: string): GameSession {
     }
 
     // 指し手セクションの処理
+    const summaryMatch = SUMMARY_LINE_PATTERN.exec(trimmed);
+    if (summaryMatch !== null) {
+      if (summarySeen) {
+        throw new Error(`Invalid KIF: duplicate summary line "${trimmed}".`);
+      }
+      const declaredCountStr = summaryMatch[1];
+      const outcome = summaryMatch[2];
+      if (declaredCountStr === undefined || outcome === undefined) {
+        throw new Error(`Invalid KIF summary line: "${trimmed}".`);
+      }
+      if (session === null) {
+        session = buildInitialSession();
+      }
+      validateSummaryLine(session, Number(declaredCountStr), outcome);
+      summarySeen = true;
+      terminalSeen = true;
+      continue;
+    }
+
     const moveLineMatch = MOVE_LINE_PATTERN.exec(rawLine);
     if (moveLineMatch === null) {
       throw new Error(`Invalid KIF move line: "${trimmed}".`);
@@ -903,7 +1039,6 @@ export function parseKif(kifText: string): GameSession {
       session = buildInitialSession();
     }
 
-    sawMoveOrTerminal = true;
     const body = bodyWithTime.replace(CONSUMPTION_TIME_SUFFIX, '').trim();
 
     if (KNOWN_TERMINAL_WORDS.has(body)) {
@@ -931,14 +1066,6 @@ export function parseKif(kifText: string): GameSession {
   }
 
   if (session === null) {
-    if (
-      !hasHandicapHirate &&
-      !hasBod &&
-      !hasMovesHeader &&
-      !sawMoveOrTerminal
-    ) {
-      throw new Error('Invalid KIF: no valid header or move data found.');
-    }
     session = buildInitialSession();
   }
 

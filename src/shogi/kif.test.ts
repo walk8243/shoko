@@ -132,6 +132,48 @@ describe('kif: 日本語指し手表記と終局語フォーマッター', () =>
     ).toBe('☖３五成銀');
   });
 
+  it('任意成りを見送った移動を「不成」として日本語表記・KIF往復変換できる', () => {
+    const state = makeState([
+      { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      { file: 4, rank: 4, owner: 'sente', type: 'silver' },
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+    ]);
+    const session = playMove(createGameSession(state), {
+      kind: 'move',
+      from: { file: 4, rank: 4 },
+      to: { file: 3, rank: 3 },
+      pieceType: 'silver',
+      promote: false,
+    });
+
+    expect(
+      formatMoveJapanese(
+        session.history[0]?.record as NonNullable<
+          (typeof session.history)[0]
+        >['record'],
+      ),
+    ).toBe('☗３三銀不成');
+
+    const kif = serializeKif(session);
+    expect(kif).toContain('1 ３三銀不成(44)');
+    const parsed = parseKif(kif);
+    expect(parsed.history[0]?.record.move).toEqual({
+      kind: 'move',
+      from: { file: 4, rank: 4 },
+      to: { file: 3, rank: 3 },
+      pieceType: 'silver',
+      promote: false,
+    });
+
+    // 外部KIFで「不成」を省略した任意非成り手も受理する
+    const parsedWithoutSuffix = parseKif(
+      kif.replace('３三銀不成(44)', '３三銀(44)'),
+    );
+    expect(parsedWithoutSuffix.history[0]?.record.move).toEqual(
+      parsed.history[0]?.record.move,
+    );
+  });
+
   it('終局状態を KIF 終局語へ変換する', () => {
     expect(formatTerminalStatusJapanese({ type: 'playing' })).toBeNull();
     expect(
@@ -393,10 +435,88 @@ describe('kif: シリアライズ・パース往復変換', () => {
       ...checkCycle,
     ]);
     const foulKif = serializeKif(foulSession);
+    expect(foulKif).toContain('1 ４三飛不成(53)');
     expect(foulKif).toContain('13 反則負け');
     const parsedFoul = parseKif(foulKif);
     expect(parsedFoul.finalStatus).toEqual({
       type: 'perpetual_check_foul',
+      winner: 'gote',
+      loser: 'sente',
+    });
+  });
+
+  it('手合割：その他・先手番明示・持駒十八・0手BOD（詰み含む）・までN手でサマリー行をパースできる', () => {
+    // 手合割：その他 + 先手番 + 歩十八 + 0手詰み BOD
+    const bodMateKif = [
+      '#KIF version=2.0 encoding=UTF-8',
+      '手合割：その他',
+      '後手の持駒：なし',
+      '  ９ ８ ７ ６ ５ ４ ３ ２ １',
+      '+---------------------------+',
+      '| ・ ・ ・ ・v玉 ・ ・ ・ ・|一',
+      '| ・ ・ ・ ・ 金 ・ ・ ・ ・|二',
+      '| ・ ・ ・ ・ 金 ・ ・ ・ ・|三',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|四',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|五',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|六',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|七',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|八',
+      '| ・ ・ ・ ・ 玉 ・ ・ ・ ・|九',
+      '+---------------------------+',
+      '先手の持駒：歩十八',
+      '後手番',
+      '手数----指手---------消費時間--',
+      '   1 詰み',
+      'まで0手で先手の勝ち',
+    ].join('\n');
+    const parsedBodMate = parseKif(bodMateKif);
+    expect(parsedBodMate.history).toHaveLength(0);
+    expect(parsedBodMate.initialState.hands.sente.pawn).toBe(18);
+    expect(parsedBodMate.finalStatus).toEqual({
+      type: 'checkmate',
+      winner: 'sente',
+    });
+
+    // 手合割：その他 + 先手番 + 0手BOD（手数ヘッダーなし）
+    const bodZeroPlaying = [
+      '手合割：その他',
+      '後手の持駒：飛二　歩十',
+      '  9 8 7 6 5 4 3 2 1',
+      '+---------------------------+',
+      '| ・ ・ ・ ・v王 ・ ・ ・ ・|一',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|二',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|三',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|四',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|五',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|六',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|七',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|八',
+      '| ・ ・ ・ ・ 玉 ・ ・ ・ ・|九',
+      '+---------------------------+',
+      '先手の持駒：なし',
+      '先手番',
+    ].join('\n');
+    const parsedZeroPlaying = parseKif(bodZeroPlaying);
+    expect(parsedZeroPlaying.initialState.turn).toBe('sente');
+    expect(parsedZeroPlaying.initialState.hands.gote.rook).toBe(2);
+    expect(parsedZeroPlaying.initialState.hands.gote.pawn).toBe(10);
+    expect(parsedZeroPlaying.finalStatus).toEqual({ type: 'playing' });
+
+    // 投了 + までN手で先手の勝ち + 半角筋 + 同  銀（半角スペース2つ）
+    const withSummary = [
+      '手合割：平手',
+      '手数----指手---------消費時間--',
+      '   1 7六歩(77)',
+      '   2 3四歩(33)',
+      '   3 2二角成(88)',
+      '   4 同  銀(31)',
+      '   5 投了   ( 0:05/00:00:05)',
+      'まで4手で後手の勝ち',
+    ].join('\n');
+    const parsedSummary = parseKif(withSummary);
+    expect(parsedSummary.history).toHaveLength(4);
+    expect(parsedSummary.finalStatus).toEqual({
+      type: 'resigned',
       winner: 'gote',
       loser: 'sente',
     });
@@ -567,5 +687,143 @@ describe('kif: 異常系・厳密バリデーション', () => {
         '手合割：平手\n手数----指手---------\n   1 ７六歩(77)\n   2 投了\n   3 ３四歩(33)\n',
       ),
     ).toThrowError(/after terminal/i);
+
+    // ゼロ埋め手数番号
+    expect(() =>
+      parseKif('手合割：平手\n手数----指手---------\n  01 ７六歩(77)\n'),
+    ).toThrowError();
+
+    // 不正な「不成」（成域外）
+    expect(() =>
+      parseKif('手合割：平手\n手数----指手---------\n   1 ７六歩不成(77)\n'),
+    ).toThrowError(/不成/);
+
+    // 移動元が相手の駒
+    expect(() =>
+      parseKif('手合割：平手\n手数----指手---------\n   1 ３四歩(33)\n'),
+    ).toThrowError(/opponent/i);
+
+    // 成駒に対して「成」を指定 / 生駒ラベルで移動
+    const promotedRookBod = serializeKif(
+      createGameSession(
+        makeState([
+          { file: 5, rank: 1, owner: 'gote', type: 'king' },
+          { file: 5, rank: 3, owner: 'sente', type: 'rook', promoted: true },
+          { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        ]),
+      ),
+    );
+    expect(() =>
+      parseKif(`${promotedRookBod}   1 ４三龍成(53)\n`),
+    ).toThrowError(/already promoted/i);
+    expect(() => parseKif(`${promotedRookBod}   1 ４三飛(53)\n`)).toThrowError(
+      /mismatch/i,
+    );
+
+    // までN手でサマリー行の手数不一致・勝者矛盾・対局中・サマリー後続行
+    expect(() =>
+      parseKif(
+        '手合割：平手\n手数----指手---------\n   1 ７六歩(77)\n   2 投了\nまで2手で先手の勝ち\n',
+      ),
+    ).toThrowError(/move count/i);
+    expect(() =>
+      parseKif(
+        '手合割：平手\n手数----指手---------\n   1 ７六歩(77)\n   2 投了\nまで1手で後手の勝ち\n',
+      ),
+    ).toThrowError(/inconsistent/i);
+    expect(() =>
+      parseKif(
+        '手合割：平手\n手数----指手---------\n   1 ７六歩(77)\nまで1手で先手の勝ち\n',
+      ),
+    ).toThrowError(/inconsistent/i);
+    expect(() =>
+      parseKif(
+        '手合割：平手\n手数----指手---------\n   1 ７六歩(77)\n   2 投了\nまで1手で先手の勝ち\n   3 ３四歩(33)\n',
+      ),
+    ).toThrowError(/after terminal/i);
+  });
+
+  it('BOD の不正持駒枚数・重複持駒・不正筋順・枠線外行・段順逆転・v・空マス・重複手合割を拒否する', () => {
+    const validBodLines = [
+      '後手の持駒：なし',
+      '  ９ ８ ７ ６ ５ ４ ３ ２ １',
+      '+---------------------------+',
+      '| ・ ・ ・ ・v玉 ・ ・ ・ ・|一',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|二',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|三',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|四',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|五',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|六',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|七',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|八',
+      '| ・ ・ ・ ・ 玉 ・ ・ ・ ・|九',
+      '+---------------------------+',
+      '先手の持駒：なし',
+    ];
+    const validBod = validBodLines.join('\n');
+
+    // 歩一・歩一十・歩十十・重複持駒・玉持駒
+    expect(() =>
+      parseKif(validBod.replace('先手の持駒：なし', '先手の持駒：歩一')),
+    ).toThrowError(/hand count/i);
+    expect(() =>
+      parseKif(validBod.replace('先手の持駒：なし', '先手の持駒：歩一十')),
+    ).toThrowError(/hand count/i);
+    expect(() =>
+      parseKif(validBod.replace('先手の持駒：なし', '先手の持駒：歩十十')),
+    ).toThrowError(/hand count/i);
+    expect(() =>
+      parseKif(validBod.replace('先手の持駒：なし', '先手の持駒：歩　歩')),
+    ).toThrowError(/duplicate hand/i);
+    expect(() =>
+      parseKif(validBod.replace('先手の持駒：なし', '先手の持駒：玉')),
+    ).toThrowError(/hand token/i);
+
+    // 不正筋ヘッダー（昇順）
+    expect(() =>
+      parseKif(
+        validBod.replace(
+          '  ９ ８ ７ ６ ５ ４ ３ ２ １',
+          '  １ ２ ３ ４ ５ ６ ７ ８ ９',
+        ),
+      ),
+    ).toThrowError();
+
+    // 空マスに後手マーカー v・
+    expect(() =>
+      parseKif(
+        validBod.replace(
+          '| ・ ・ ・ ・ ・ ・ ・ ・ ・|二',
+          '|v・ ・ ・ ・ ・ ・ ・ ・ ・|二',
+        ),
+      ),
+    ).toThrowError(/empty square/i);
+
+    // 段順逆転（二段が一段より先）
+    const swappedRanks = [...validBodLines];
+    const row1 = swappedRanks[3] as string;
+    const row2 = swappedRanks[4] as string;
+    swappedRanks[3] = row2;
+    swappedRanks[4] = row1;
+    expect(() => parseKif(swappedRanks.join('\n'))).toThrowError(
+      /unexpected rank/i,
+    );
+
+    // 重複手合割
+    expect(() =>
+      parseKif('手合割：平手\n手合割：平手\n手数----指手---------\n'),
+    ).toThrowError(/duplicate/i);
+
+    // serializeKif の不正な成駒（金成り）拒否
+    const invalidPromotedGold = createGameSession(
+      makeState([
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+        { file: 5, rank: 5, owner: 'sente', type: 'gold', promoted: true },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      ]),
+    );
+    expect(() => serializeKif(invalidPromotedGold)).toThrowError(
+      /cannot be promoted/i,
+    );
   });
 });

@@ -699,7 +699,7 @@ describe('game: 履歴カーソル・非破壊再生・SFENセッション生成
       promoted: true,
     });
 
-    // 小数・負数・上限超過のクランプ
+    // 小数・負数・Infinity・上限超過のクランプ
     const backToStart = goToPly(atPly3, -5);
     expect(backToStart.currentPly).toBe(0);
     expect(serializePositionKey(backToStart.state)).toBe(
@@ -708,6 +708,9 @@ describe('game: 履歴カーソル・非破壊再生・SFENセッション生成
     expect(goToStart(atPly3).currentPly).toBe(0);
     expect(goToPrev(backToStart)).toBe(backToStart);
     expect(goToPly(atPly2, 2.9).currentPly).toBe(2);
+    expect(goToPly(atPly2, -0).currentPly).toBe(0);
+    expect(goToPly(atPly2, Number.NEGATIVE_INFINITY).currentPly).toBe(0);
+    expect(goToPly(backToStart, Number.POSITIVE_INFINITY).currentPly).toBe(4);
     expect(goToPly(backToStart, 99).currentPly).toBe(4);
     expect(goToEnd(backToStart).state).toBe(progressed.state);
   });
@@ -839,6 +842,11 @@ describe('game: 履歴カーソル・非破壊再生・SFENセッション生成
       type: 'checkmate',
       winner: 'sente',
     });
+    // 初期局面詰みセッションでの goToPly / undoMove / resignGame は安全に状態維持される
+    expect(goToPly(mateSession, 0)).toBe(mateSession);
+    expect(goToPly(mateSession, 5)).toBe(mateSession);
+    expect(undoMove(mateSession)).toBe(mateSession);
+    expect(resignGame(mateSession)).toBe(mateSession);
 
     expect(() => createGameSessionFromSfen('invalid-sfen')).toThrowError();
   });
