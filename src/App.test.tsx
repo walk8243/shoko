@@ -3,10 +3,15 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
+import type { FileIOAdapter, SaveTextFileRequest } from '@/services/fileIO';
+import { createGameSession, playMove, resignGame } from '@/shogi/game';
+import { serializeKif } from '@/shogi/kif';
+import { serializeSfen } from '@/shogi/sfen';
 import { makeState } from '@/shogi/testHelpers';
 
 afterEach(() => {
@@ -444,5 +449,356 @@ describe('App: 2人対戦UIと操作フロー', () => {
 
     fireEvent.keyDown(window, { key: 'n', metaKey: true });
     expect(container.querySelectorAll('[data-piece-type]')).toHaveLength(40);
+  });
+});
+
+describe('App: 棋譜一覧・再生操作・ファイル保存読込', () => {
+  function createMockFileIO(): {
+    adapter: FileIOAdapter;
+    saveMock: ReturnType<typeof vi.fn<FileIOAdapter['saveTextFile']>>;
+    openMock: ReturnType<typeof vi.fn<FileIOAdapter['openTextFile']>>;
+  } {
+    const saveMock = vi.fn<FileIOAdapter['saveTextFile']>();
+    const openMock = vi.fn<FileIOAdapter['openTextFile']>();
+    return {
+      adapter: {
+        saveTextFile: saveMock,
+        openTextFile: openMock,
+      },
+      saveMock,
+      openMock,
+    };
+  }
+
+  it('棋譜一覧クリック・再生ボタンで任意手数を再生でき、最終手ハイライトが追従する', () => {
+    const { container } = render(<App />);
+    const kifuPanel = screen.getByLabelText('棋譜');
+
+    // 1. 先手 7六歩
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    // 2. 後手 3四歩
+    fireEvent.click(getCell(container, '33'));
+    fireEvent.click(getCell(container, '34'));
+    // 3. 先手 2六歩
+    fireEvent.click(getCell(container, '27'));
+    fireEvent.click(getCell(container, '26'));
+
+    expect(screen.getByTestId('ply-counter').textContent).toBe('3手目');
+    expect(within(kifuPanel).getByText('☗７六歩')).toBeTruthy();
+    expect(within(kifuPanel).getByText('☖３四歩')).toBeTruthy();
+    expect(within(kifuPanel).getByText('☗２六歩')).toBeTruthy();
+
+    // 初手ボタン（0手目へ）
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: '初手' }));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('0手目');
+    expect(screen.getByText('再生中（全3手）')).toBeTruthy();
+    expect(getCell(container, '26').getAttribute('data-last-move')).toBe(
+      'false',
+    );
+    expect(
+      (
+        within(kifuPanel).getByRole('button', {
+          name: '初手',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (
+        within(kifuPanel).getByRole('button', {
+          name: '前手',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // 棋譜リストから 2手目 をクリックしてジャンプ
+    const ply2Btn = within(kifuPanel).getByRole('button', { name: /３四歩/ });
+    fireEvent.click(ply2Btn);
+    expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
+    expect(ply2Btn.getAttribute('aria-current')).toBe('step');
+    expect(ply2Btn.getAttribute('data-active')).toBe('true');
+    expect(getCell(container, '33').getAttribute('data-last-move')).toBe(
+      'true',
+    );
+    expect(getCell(container, '34').getAttribute('data-last-move')).toBe(
+      'true',
+    );
+    expect(
+      getCell(container, '26').querySelector('[data-piece-type]'),
+    ).toBeNull();
+
+    // 次手ボタンで 3手目（最終手）へ戻る
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: '次手' }));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('3手目');
+    expect(screen.queryByText(/再生中/)).toBeNull();
+    expect(
+      (
+        within(kifuPanel).getByRole('button', {
+          name: '最終手',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // 前手 → 最終手
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: '前手' }));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: '最終手' }));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('3手目');
+  });
+
+  it('過去局面から合法手を指すと以降の履歴を切り捨てて続行でき、Ctrl+Z とも整合する', () => {
+    const { container } = render(<App />);
+    const kifuPanel = screen.getByLabelText('棋譜');
+
+    // 1. 7六歩 2. 3四歩 3. 2六歩
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    fireEvent.click(getCell(container, '33'));
+    fireEvent.click(getCell(container, '34'));
+    fireEvent.click(getCell(container, '27'));
+    fireEvent.click(getCell(container, '26'));
+
+    // 1手目へ戻って別手順 8四歩 を指す
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: /７六歩/ }));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    fireEvent.click(getCell(container, '83'));
+    fireEvent.click(getCell(container, '84'));
+
+    expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
+    expect(within(kifuPanel).getByText('☖８四歩')).toBeTruthy();
+    expect(within(kifuPanel).queryByText('☖３四歩')).toBeNull();
+    expect(within(kifuPanel).queryByText('☗２六歩')).toBeNull();
+
+    // Ctrl+Z で 1手目へ戻る
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    expect(within(kifuPanel).queryByText('☖８四歩')).toBeNull();
+  });
+
+  it('ボタンと Ctrl+S / Ctrl+O で KIF・SFEN を保存・読込できる', async () => {
+    const { adapter, saveMock, openMock } = createMockFileIO();
+    saveMock.mockResolvedValue('C:\\games\\saved.kif');
+
+    const { container } = render(<App fileIO={adapter} />);
+    const kifuPanel = screen.getByLabelText('棋譜');
+
+    // 2手進めて1手目を表示中に Ctrl+S → 全手順（2手）が KIF として保存される
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    fireEvent.click(getCell(container, '33'));
+    fireEvent.click(getCell(container, '34'));
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: /７六歩/ }));
+
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledTimes(1);
+    });
+    const kifRequest = saveMock.mock.calls[0]?.[0] as SaveTextFileRequest;
+    expect(kifRequest.format).toBe('kif');
+    expect(kifRequest.content).toContain('1 ７六歩(77)');
+    expect(kifRequest.content).toContain('2 ３四歩(33)');
+    expect(screen.getByText(/棋譜を保存しました: saved\.kif/)).toBeTruthy();
+
+    // 局面保存ボタン → 現在表示中の 1手目の SFEN が保存される
+    saveMock.mockResolvedValueOnce('C:\\games\\pos.sfen');
+    fireEvent.click(screen.getByRole('button', { name: '局面保存' }));
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledTimes(2);
+    });
+    const sfenRequest = saveMock.mock.calls[1]?.[0] as SaveTextFileRequest;
+    expect(sfenRequest.format).toBe('sfen');
+    expect(sfenRequest.content).toContain(' w - 2');
+
+    // Ctrl+O で終局済み KIF を読み込む
+    let sampleSession = createGameSession();
+    sampleSession = playMove(sampleSession, {
+      kind: 'move',
+      from: { file: 2, rank: 7 },
+      to: { file: 2, rank: 6 },
+      pieceType: 'pawn',
+      promote: false,
+    });
+    sampleSession = resignGame(sampleSession);
+    openMock.mockResolvedValueOnce({
+      name: 'loaded.kif',
+      content: serializeKif(sampleSession),
+    });
+
+    fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByText('投了 — ☗ 先手の勝ち')).toBeTruthy();
+    });
+    expect(within(kifuPanel).getByText('☗２六歩')).toBeTruthy();
+    expect(within(kifuPanel).getByText('投了')).toBeTruthy();
+
+    // 開くボタンで任意局面 SFEN を読み込む
+    const customState = makeState(
+      [
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+        { file: 5, rank: 3, owner: 'sente', type: 'gold' },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      ],
+      'sente',
+      { gold: 1 },
+    );
+    openMock.mockResolvedValueOnce({
+      name: 'custom.sfen',
+      content: serializeSfen(customState),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(screen.getByText(/読み込みました: custom\.sfen/)).toBeTruthy();
+    });
+    expect(screen.getByTestId('ply-counter').textContent).toBe('0手目');
+    expect(container.querySelectorAll('[data-piece-type]')).toHaveLength(4);
+    expect(
+      within(screen.getByLabelText('先手の駒台')).getByRole('button', {
+        name: '金 1枚',
+      }),
+    ).toBeTruthy();
+  });
+
+  it('破損・非合法ファイル読込時は対局状態を維持してエラー通知を表示し、閉じるボタンで消せる', async () => {
+    const { adapter, openMock } = createMockFileIO();
+    const { container } = render(<App fileIO={adapter} />);
+
+    // 1手進めておく
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+
+    // 非合法手 KIF を開く
+    openMock.mockResolvedValueOnce({
+      name: 'bad.kif',
+      content: '手合割：平手\n手数----指手---------\n   1 ７五歩(77)\n',
+    });
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+    expect(screen.getByRole('alert').textContent).toContain(
+      'ファイルの読み込みに失敗しました',
+    );
+    // 現在の対局状態（1手目）が維持されている
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    expect(
+      getCell(container, '76').querySelector('[data-piece-type="pawn"]'),
+    ).toBeTruthy();
+
+    // 閉じるボタンで通知を消去
+    fireEvent.click(screen.getByRole('button', { name: '通知を閉じる' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // キャンセル時は通知なし・状態維持
+    openMock.mockResolvedValueOnce(null);
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(openMock).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+  });
+
+  it('入力要素フォーカス中および成りダイアログ表示中は Ctrl+S / Ctrl+O を無視する', () => {
+    const { adapter, saveMock, openMock } = createMockFileIO();
+    const state = makeState([
+      { file: 5, rank: 4, owner: 'sente', type: 'silver' },
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      { file: 9, rank: 1, owner: 'gote', type: 'king' },
+    ]);
+    const { container } = render(<App initialState={state} fileIO={adapter} />);
+
+    // 入力要素フォーカス中
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: 's', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'o', ctrlKey: true });
+    input.remove();
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(openMock).not.toHaveBeenCalled();
+
+    // 成りダイアログ表示中（ブラウザ標準ダイアログ抑止の preventDefault も確認）
+    fireEvent.click(getCell(container, '54'));
+    fireEvent.click(getCell(container, '53'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    const saveEventDuringDialog = new KeyboardEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(saveEventDuringDialog);
+    expect(saveEventDuringDialog.defaultPrevented).toBe(true);
+    fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(openMock).not.toHaveBeenCalled();
+  });
+
+  it('ファイルダイアログ待機中は UI をロックし、多重起動とブラウザ標準ショートカットを防止する', async () => {
+    const { adapter, saveMock, openMock } = createMockFileIO();
+    let resolveSave: ((value: string | null) => void) | undefined;
+    saveMock.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    const { container } = render(<App fileIO={adapter} />);
+
+    // Ctrl+S で保存開始（Promise 待機中）
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('button', { name: '棋譜保存' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+
+    // 待機中は盤面・ヘッダー・棋譜パネルがすべてロックされる
+    expect(getCell(container, '77').disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '開く' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '新規対局' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (
+        within(screen.getByLabelText('棋譜')).getByRole('button', {
+          name: /開始局面/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // 待機中に Ctrl+S / Ctrl+O を再押下しても preventDefault されつつ二重起動されない
+    const repeatSaveEvent = new KeyboardEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    const repeatOpenEvent = new KeyboardEvent('keydown', {
+      key: 'o',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(repeatSaveEvent);
+    window.dispatchEvent(repeatOpenEvent);
+    expect(repeatSaveEvent.defaultPrevented).toBe(true);
+    expect(repeatOpenEvent.defaultPrevented).toBe(true);
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(openMock).not.toHaveBeenCalled();
+
+    // Promise 完了後にロック解除・通知表示される
+    resolveSave?.('C:\\games\\locked.kif');
+    await waitFor(() => {
+      expect(screen.getByText(/棋譜を保存しました: locked\.kif/)).toBeTruthy();
+    });
+    expect(getCell(container, '77').disabled).toBe(false);
+    expect(
+      (screen.getByRole('button', { name: '棋譜保存' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
   });
 });

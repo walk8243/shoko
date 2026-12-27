@@ -1,0 +1,158 @@
+.kifu-panel {
+  display: flex;
+  flex-direction: column;
+  width: clamp(192px, 17vw, 232px);
+  height: min(calc(100dvh - 160px), 620px);
+  min-height: 280px;
+  border-radius: 6px;
+  border: 2px solid var(--shogi-kifu-border);
+  background: var(--shogi-kifu-bg);
+  box-shadow: var(--shogi-stand-shadow);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.kifu-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--shogi-header-border);
+  background: var(--shogi-kifu-header-bg);
+  flex-shrink: 0;
+}
+
+.kifu-panel__title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--shogi-header-text);
+}
+
+.kifu-panel__summary {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--shogi-stand-empty-text);
+}
+
+.kifu-panel__list {
+  flex: 1;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.kifu-panel__item {
+  margin: 0;
+  padding: 0;
+}
+
+.kifu-panel__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 12px;
+  border: none;
+  background: transparent;
+  color: var(--shogi-header-text);
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.kifu-panel__row:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.kifu-panel__row:focus-visible {
+  outline: 2px solid var(--shogi-focus-ring);
+  outline-offset: -2px;
+}
+
+.kifu-panel__row:not(:disabled, .kifu-panel__row--active):hover {
+  background: var(--shogi-kifu-row-hover-bg);
+}
+
+.kifu-panel__row--active {
+  background: var(--shogi-kifu-row-active-bg);
+  color: var(--shogi-kifu-row-active-text);
+  font-weight: 700;
+}
+
+.kifu-panel__terminal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  color: var(--shogi-stand-empty-text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  border-top: 1px dashed var(--shogi-header-border);
+  margin-top: 2px;
+}
+
+.kifu-panel__ply {
+  min-width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.kifu-panel__move {
+  white-space: nowrap;
+}
+
+.kifu-panel__controls {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-top: 1px solid var(--shogi-header-border);
+  min-inline-size: 0;
+  background: var(--shogi-kifu-header-bg);
+  flex-shrink: 0;
+}
+
+.kifu-panel__control-button {
+  padding: 5px 0;
+  border-radius: 5px;
+  border: 1px solid var(--shogi-button-border);
+  background: var(--shogi-button-bg);
+  color: var(--shogi-button-text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.kifu-panel__control-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.kifu-panel__control-button:focus-visible {
+  outline: 2px solid var(--shogi-focus-ring);
+  outline-offset: 2px;
+}
+
+.kifu-panel__control-button:hover:not(:disabled) {
+  background: var(--shogi-button-hover-bg);
+}
+
+@media (max-width: 1080px) {
+  .kifu-panel {
+    width: min(100%, 560px);
+    height: 220px;
+    min-height: 180px;
+  }
+}

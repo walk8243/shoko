@@ -133,9 +133,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## ショートカットキー
 - `Ctrl + N`: 新規対局
 - `Ctrl + Z`: 一手戻る
-- `Ctrl + S`: 局面保存
-- `Ctrl + O`: 棋譜を開く
-- `Esc`: メニューを開く
+- `Ctrl + S`: 棋譜保存（`.kif`）
+- `Ctrl + O`: 棋譜・局面を開く（`.kif` / `.sfen`）
+- `Esc`: 選択解除・成りダイアログキャンセル
 
 ## ライセンス
 このプロジェクトは MIT ライセンスのもとで公開されています。
