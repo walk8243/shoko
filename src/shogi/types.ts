@@ -103,14 +103,18 @@ export type GameStatus =
 export interface HistoryEntry {
   readonly record: MoveRecord;
   readonly stateBefore: GameState;
+  readonly stateAfter: GameState;
   readonly positionKeyAfter: string;
   readonly inCheckAfter: boolean;
 }
 
 export interface GameSession {
+  readonly initialState: GameState;
   readonly state: GameState;
   readonly status: GameStatus;
+  readonly finalStatus: GameStatus;
   readonly inCheck: boolean;
   readonly history: readonly HistoryEntry[];
+  readonly currentPly: number;
   readonly initialPositionKey: string;
 }
