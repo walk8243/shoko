@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vitest/config';
+import { defaultExclude, defineConfig } from 'vitest/config';
+
+const NODE_TEST_INCLUDE = ['src/shogi/**/*.{test,spec}.ts'];
 
 export default defineConfig({
   plugins: [react()],
@@ -10,6 +12,24 @@ export default defineConfig({
     },
   },
   test: {
-    environment: 'happy-dom',
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: NODE_TEST_INCLUDE,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'happy-dom',
+          environment: 'happy-dom',
+          include: ['src/**/*.{test,spec}.{ts,tsx}'],
+          exclude: [...defaultExclude, ...NODE_TEST_INCLUDE],
+        },
+      },
+    ],
   },
 });
