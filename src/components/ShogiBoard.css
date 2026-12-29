@@ -1,5 +1,6 @@
 .shogi-board-frame {
   --shogi-coord-size: clamp(18px, 2.4vh, 24px);
+  --shogi-grid-border-width: 2px;
   --shogi-board-height: clamp(
     280px,
     min(calc(100dvh - 200px), calc((100dvw - 760px) * 12 / 11)),
@@ -22,6 +23,7 @@
   width: var(--shogi-board-width);
   height: var(--shogi-coord-size);
   margin-right: var(--shogi-coord-size);
+  padding-inline: var(--shogi-grid-border-width);
   align-items: center;
   justify-items: center;
 }
@@ -41,7 +43,8 @@
   aspect-ratio: 11 / 12;
   background-color: var(--shogi-board-bg);
   background-image: var(--shogi-board-wood-grain);
-  border: 2px solid var(--shogi-grid-line);
+  border: var(--shogi-grid-border-width) solid var(--shogi-grid-line);
+  flex-shrink: 0;
 }
 
 .shogi-board__cell {
@@ -68,7 +71,7 @@
 }
 
 .shogi-board__cell:focus-visible {
-  outline: 2px solid var(--shogi-focus-ring);
+  outline: 2px solid var(--shogi-board-focus-ring, var(--shogi-focus-ring));
   outline-offset: -2px;
   z-index: 3;
 }
@@ -131,8 +134,10 @@
   grid-template-rows: repeat(9, 1fr);
   width: var(--shogi-coord-size);
   height: var(--shogi-board-height);
+  padding-block: var(--shogi-grid-border-width);
   align-items: center;
   justify-items: center;
+  flex-shrink: 0;
 }
 
 .shogi-board__coord {

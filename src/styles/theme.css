@@ -1,4 +1,7 @@
-:root {
+:root,
+:root[data-theme="kaya"] {
+  color-scheme: light;
+
   /* アプリ全体・ヘッダー */
   --shogi-app-bg: radial-gradient(
     ellipse at top,
@@ -62,6 +65,7 @@
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #dec08e 0%, #c9a165 100%);
   --shogi-stand-border: #6c4b25;
+  --shogi-stand-header-border: rgba(90, 61, 28, 0.35);
   --shogi-stand-shadow:
     0 8px 18px rgba(46, 30, 12, 0.2), inset 0 1px 0 rgba(255, 245, 220, 0.4);
   --shogi-stand-active-ring: 0 0 0 3px rgba(184, 37, 30, 0.35);
@@ -80,6 +84,7 @@
   --shogi-guide-capture-bg: rgba(184, 37, 30, 0.16);
   --shogi-guide-capture-ring: rgba(184, 37, 30, 0.68);
   --shogi-focus-ring: #2c5e9e;
+  --shogi-board-focus-ring: var(--shogi-focus-ring);
 
   /* ステータスバッジ・操作ボタン */
   --shogi-ply-badge-bg: #efe3cf;
@@ -121,4 +126,386 @@
   --shogi-notice-error-bg: #fff1ef;
   --shogi-notice-error-border: #d9827b;
   --shogi-notice-error-text: #8f1d18;
+  --shogi-notice-close-hover-bg: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="shiraki"] {
+  color-scheme: light;
+
+  /* アプリ全体・ヘッダー（和紙調・淡色モダン） */
+  --shogi-app-bg: radial-gradient(
+    ellipse at top,
+    #fbfaf7 0%,
+    #f2eee6 58%,
+    #e6dfd3 100%
+  );
+  --shogi-header-bg: rgba(255, 254, 251, 0.9);
+  --shogi-header-border: #d5cbb9;
+  --shogi-header-text: #2b241d;
+  --shogi-turn-badge-bg: #362c22;
+  --shogi-turn-badge-text: #fbfaf7;
+
+  /* 盤面（白木・檜調） */
+  --shogi-board-frame-bg: linear-gradient(
+    145deg,
+    #ead9bc 0%,
+    #dcc6a2 50%,
+    #ceb48c 100%
+  );
+  --shogi-board-bg: #f4e7ce;
+  --shogi-board-wood-grain:
+    repeating-linear-gradient(
+      90deg,
+      rgba(130, 102, 68, 0.03) 0px,
+      rgba(130, 102, 68, 0.03) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    repeating-linear-gradient(
+      179deg,
+      rgba(120, 94, 62, 0.025) 0px,
+      rgba(120, 94, 62, 0.025) 1px,
+      transparent 1px,
+      transparent 22px
+    ),
+    linear-gradient(
+      135deg,
+      rgba(255, 252, 244, 0.5) 0%,
+      rgba(196, 169, 130, 0.14) 100%
+    );
+  --shogi-board-border: #8b7355;
+  --shogi-board-shadow:
+    0 12px 28px rgba(64, 50, 34, 0.16), 0 3px 8px rgba(64, 50, 34, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --shogi-grid-line: #443627;
+  --shogi-star-color: #382b1e;
+  --shogi-coord-text: #382b1e;
+
+  /* 駒（明るい楓・白木調） */
+  --shogi-piece-fill: #fffaf0;
+  --shogi-piece-fill-highlight: #ffffff;
+  --shogi-piece-stroke: #7c6345;
+  --shogi-piece-shadow: drop-shadow(0 2px 2px rgba(64, 48, 30, 0.22));
+  --shogi-piece-text: #191613;
+  --shogi-piece-promoted-text: #c41e24;
+  --shogi-font-piece:
+    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
+    serif;
+
+  /* 駒台 */
+  --shogi-stand-bg: linear-gradient(155deg, #efe4d0 0%, #e1d0b4 100%);
+  --shogi-stand-border: #8b7355;
+  --shogi-stand-header-border: rgba(96, 78, 56, 0.28);
+  --shogi-stand-shadow:
+    0 8px 18px rgba(64, 50, 34, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  --shogi-stand-active-ring: 0 0 0 3px rgba(196, 30, 36, 0.3);
+  --shogi-stand-title-text: #2b241d;
+  --shogi-stand-empty-text: #665848;
+  --shogi-stand-count-bg: #362c22;
+  --shogi-stand-count-text: #fbfaf7;
+  --shogi-stand-piece-selected-bg: rgba(255, 232, 138, 0.72);
+  --shogi-stand-piece-selected-ring: 0 0 0 2px #b85d19;
+
+  /* 盤面インタラクション・ガイド・ハイライト */
+  --shogi-cell-selected-bg: rgba(255, 219, 102, 0.52);
+  --shogi-cell-last-move-bg: rgba(235, 180, 102, 0.36);
+  --shogi-cell-hover-bg: rgba(255, 255, 255, 0.45);
+  --shogi-guide-dot: rgba(34, 104, 62, 0.76);
+  --shogi-guide-capture-bg: rgba(196, 30, 36, 0.14);
+  --shogi-guide-capture-ring: rgba(196, 30, 36, 0.72);
+  --shogi-focus-ring: #255a9c;
+  --shogi-board-focus-ring: var(--shogi-focus-ring);
+
+  /* ステータスバッジ・操作ボタン */
+  --shogi-ply-badge-bg: #ece4d6;
+  --shogi-ply-badge-text: #382b1e;
+  --shogi-check-badge-bg: #c41e24;
+  --shogi-check-badge-text: #fffaf5;
+  --shogi-button-bg: #fffefb;
+  --shogi-button-hover-bg: #f1eadf;
+  --shogi-button-border: #c4b7a2;
+  --shogi-button-text: #2b241d;
+  --shogi-button-danger-bg: #fff2f1;
+  --shogi-button-danger-hover-bg: #f9dbd8;
+  --shogi-button-danger-text: #961d19;
+
+  /* 終局結果バナー */
+  --shogi-banner-bg: #362c22;
+  --shogi-banner-border: #b8aa94;
+  --shogi-banner-text: #fbfaf7;
+
+  /* 成り選択ダイアログ */
+  --shogi-dialog-backdrop: rgba(43, 36, 29, 0.44);
+  --shogi-dialog-bg: #fffefb;
+  --shogi-dialog-border: #8b7355;
+  --shogi-dialog-shadow: 0 18px 40px rgba(43, 36, 29, 0.24);
+  --shogi-dialog-text: #2b241d;
+
+  /* 棋譜パネル・再生中バッジ・ファイル通知 */
+  --shogi-kifu-bg: rgba(255, 254, 251, 0.94);
+  --shogi-kifu-header-bg: #f1eadf;
+  --shogi-kifu-border: #8b7355;
+  --shogi-kifu-row-hover-bg: #f4eee4;
+  --shogi-kifu-row-active-bg: #362c22;
+  --shogi-kifu-row-active-text: #fbfaf7;
+  --shogi-replay-badge-bg: #255a9c;
+  --shogi-replay-badge-text: #fffefb;
+  --shogi-notice-info-bg: #edf4fc;
+  --shogi-notice-info-border: #8cb2dc;
+  --shogi-notice-info-text: #1c3f68;
+  --shogi-notice-error-bg: #fff1ef;
+  --shogi-notice-error-border: #d9827b;
+  --shogi-notice-error-text: #961d19;
+  --shogi-notice-close-hover-bg: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* アプリ全体・ヘッダー（黒檀・夜間向けダーク） */
+  --shogi-app-bg: radial-gradient(
+    ellipse at top,
+    #25201c 0%,
+    #191512 58%,
+    #110f0d 100%
+  );
+  --shogi-header-bg: rgba(32, 28, 24, 0.92);
+  --shogi-header-border: #4a3d31;
+  --shogi-header-text: #efe6d8;
+  --shogi-turn-badge-bg: #e8d5b5;
+  --shogi-turn-badge-text: #1c1610;
+
+  /* 盤面（黒檀・紫檀調） */
+  --shogi-board-frame-bg: linear-gradient(
+    145deg,
+    #33261b 0%,
+    #271c13 50%,
+    #1e150e 100%
+  );
+  --shogi-board-bg: #4a3726;
+  --shogi-board-wood-grain:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 224, 178, 0.03) 0px,
+      rgba(255, 224, 178, 0.03) 2px,
+      transparent 2px,
+      transparent 10px
+    ),
+    repeating-linear-gradient(
+      178deg,
+      rgba(0, 0, 0, 0.08) 0px,
+      rgba(0, 0, 0, 0.08) 1px,
+      transparent 1px,
+      transparent 18px
+    ),
+    linear-gradient(
+      135deg,
+      rgba(235, 200, 148, 0.08) 0%,
+      rgba(16, 10, 6, 0.24) 100%
+    );
+  --shogi-board-border: #6f563d;
+  --shogi-board-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.56), 0 4px 10px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 232, 198, 0.12);
+  --shogi-grid-line: #cfb48c;
+  --shogi-star-color: #dfc6a0;
+  --shogi-coord-text: #e4d2b5;
+
+  /* 駒（落ち着きある黄楊・濃墨文字・朱赤成駒） */
+  --shogi-piece-fill: #e6cfa4;
+  --shogi-piece-fill-highlight: #f2e1be;
+  --shogi-piece-stroke: #26190d;
+  --shogi-piece-shadow: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.58));
+  --shogi-piece-text: #1a120b;
+  --shogi-piece-promoted-text: #a81d18;
+  --shogi-font-piece:
+    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
+    serif;
+
+  /* 駒台 */
+  --shogi-stand-bg: linear-gradient(155deg, #36291e 0%, #291e15 100%);
+  --shogi-stand-border: #6f563d;
+  --shogi-stand-header-border: rgba(228, 210, 181, 0.22);
+  --shogi-stand-shadow:
+    0 10px 22px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 232, 198, 0.1);
+  --shogi-stand-active-ring: 0 0 0 3px rgba(245, 196, 75, 0.42);
+  --shogi-stand-title-text: #efe6d8;
+  --shogi-stand-empty-text: #bfb09a;
+  --shogi-stand-count-bg: #e8d5b5;
+  --shogi-stand-count-text: #1c1610;
+  --shogi-stand-piece-selected-bg: rgba(245, 196, 75, 0.28);
+  --shogi-stand-piece-selected-ring: 0 0 0 2px #f5c44b;
+
+  /* 盤面インタラクション・ガイド・ハイライト */
+  --shogi-cell-selected-bg: rgba(245, 196, 75, 0.38);
+  --shogi-cell-last-move-bg: rgba(224, 152, 67, 0.28);
+  --shogi-cell-hover-bg: rgba(255, 238, 200, 0.14);
+  --shogi-guide-dot: rgba(134, 224, 163, 0.82);
+  --shogi-guide-capture-bg: rgba(252, 129, 118, 0.22);
+  --shogi-guide-capture-ring: rgba(252, 129, 118, 0.85);
+  --shogi-focus-ring: #6fb1ff;
+  --shogi-board-focus-ring: #a3d1ff;
+
+  /* ステータスバッジ・操作ボタン */
+  --shogi-ply-badge-bg: #362d25;
+  --shogi-ply-badge-text: #efe6d8;
+  --shogi-check-badge-bg: #c4352d;
+  --shogi-check-badge-text: #fff8f7;
+  --shogi-button-bg: #2d2620;
+  --shogi-button-hover-bg: #3b322a;
+  --shogi-button-border: #635241;
+  --shogi-button-text: #efe6d8;
+  --shogi-button-danger-bg: #3d201e;
+  --shogi-button-danger-hover-bg: #522926;
+  --shogi-button-danger-text: #ffaba6;
+
+  /* 終局結果バナー */
+  --shogi-banner-bg: #e8d5b5;
+  --shogi-banner-border: #b3956e;
+  --shogi-banner-text: #1c1610;
+
+  /* 成り選択ダイアログ */
+  --shogi-dialog-backdrop: rgba(8, 6, 5, 0.68);
+  --shogi-dialog-bg: #26201b;
+  --shogi-dialog-border: #6f563d;
+  --shogi-dialog-shadow: 0 20px 44px rgba(0, 0, 0, 0.62);
+  --shogi-dialog-text: #efe6d8;
+
+  /* 棋譜パネル・再生中バッジ・ファイル通知 */
+  --shogi-kifu-bg: rgba(34, 29, 24, 0.94);
+  --shogi-kifu-header-bg: #2d2620;
+  --shogi-kifu-border: #6f563d;
+  --shogi-kifu-row-hover-bg: #3a3129;
+  --shogi-kifu-row-active-bg: #e8d5b5;
+  --shogi-kifu-row-active-text: #1c1610;
+  --shogi-replay-badge-bg: #2e68b0;
+  --shogi-replay-badge-text: #f5f9ff;
+  --shogi-notice-info-bg: #1b2c3f;
+  --shogi-notice-info-border: #4a78a8;
+  --shogi-notice-info-text: #d7e9fc;
+  --shogi-notice-error-bg: #3b1d1b;
+  --shogi-notice-error-border: #9e4b45;
+  --shogi-notice-error-text: #ffd4d1;
+  --shogi-notice-close-hover-bg: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme="green"] {
+  color-scheme: light;
+
+  /* アプリ全体・ヘッダー（セージアイボリー×深緑アクセント） */
+  --shogi-app-bg: radial-gradient(
+    ellipse at top,
+    #eef3ef 0%,
+    #dde8e0 58%,
+    #cfded4 100%
+  );
+  --shogi-header-bg: rgba(246, 250, 247, 0.9);
+  --shogi-header-border: #adc3b4;
+  --shogi-header-text: #1a2c22;
+  --shogi-turn-badge-bg: #1e4230;
+  --shogi-turn-badge-text: #f4faf6;
+
+  /* 盤面（将棋マット・解説盤風の深緑） */
+  --shogi-board-frame-bg: linear-gradient(
+    145deg,
+    #244b37 0%,
+    #1c3d2c 50%,
+    #163123 100%
+  );
+  --shogi-board-bg: #2d6346;
+  --shogi-board-wood-grain:
+    radial-gradient(
+      circle at 25% 20%,
+      rgba(255, 255, 255, 0.06) 0%,
+      transparent 60%
+    ),
+    linear-gradient(
+      135deg,
+      rgba(232, 248, 238, 0.08) 0%,
+      rgba(12, 34, 22, 0.16) 100%
+    );
+  --shogi-board-border: #13281d;
+  --shogi-board-shadow:
+    0 12px 28px rgba(18, 42, 28, 0.3), 0 3px 8px rgba(18, 42, 28, 0.22),
+    inset 0 1px 0 rgba(220, 240, 226, 0.22);
+  --shogi-grid-line: #dfece3;
+  --shogi-star-color: #eef6f0;
+  --shogi-coord-text: #edf5ef;
+
+  /* 駒（高コントラスト明色黄楊・黒文字・鮮朱成駒） */
+  --shogi-piece-fill: #fbf3da;
+  --shogi-piece-fill-highlight: #ffffff;
+  --shogi-piece-stroke: #382918;
+  --shogi-piece-shadow: drop-shadow(0 2px 3px rgba(10, 26, 17, 0.42));
+  --shogi-piece-text: #121212;
+  --shogi-piece-promoted-text: #c11c1c;
+  --shogi-font-piece:
+    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
+    serif;
+
+  /* 駒台 */
+  --shogi-stand-bg: linear-gradient(155deg, #d7e5db 0%, #c1d5c7 100%);
+  --shogi-stand-border: #2a543e;
+  --shogi-stand-header-border: rgba(30, 66, 48, 0.28);
+  --shogi-stand-shadow:
+    0 8px 18px rgba(18, 42, 28, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+  --shogi-stand-active-ring: 0 0 0 3px rgba(193, 28, 28, 0.36);
+  --shogi-stand-title-text: #182b20;
+  --shogi-stand-empty-text: #3f5b4a;
+  --shogi-stand-count-bg: #1e4230;
+  --shogi-stand-count-text: #f4faf6;
+  --shogi-stand-piece-selected-bg: rgba(255, 226, 94, 0.62);
+  --shogi-stand-piece-selected-ring: 0 0 0 2px #c26a0a;
+
+  /* 盤面インタラクション・ガイド・ハイライト */
+  --shogi-cell-selected-bg: rgba(255, 224, 88, 0.44);
+  --shogi-cell-last-move-bg: rgba(164, 235, 190, 0.3);
+  --shogi-cell-hover-bg: rgba(235, 252, 240, 0.18);
+  --shogi-guide-dot: rgba(255, 244, 179, 0.9);
+  --shogi-guide-capture-bg: rgba(255, 150, 143, 0.24);
+  --shogi-guide-capture-ring: rgba(255, 150, 143, 0.92);
+  --shogi-focus-ring: #1b5e9e;
+  --shogi-board-focus-ring: #ffffff;
+
+  /* ステータスバッジ・操作ボタン */
+  --shogi-ply-badge-bg: #dce8df;
+  --shogi-ply-badge-text: #1a2c22;
+  --shogi-check-badge-bg: #c11c1c;
+  --shogi-check-badge-text: #fff7f7;
+  --shogi-button-bg: #f6faf7;
+  --shogi-button-hover-bg: #e3efe7;
+  --shogi-button-border: #91b09b;
+  --shogi-button-text: #1a2c22;
+  --shogi-button-danger-bg: #fff1ef;
+  --shogi-button-danger-hover-bg: #f8d8d4;
+  --shogi-button-danger-text: #8f1d18;
+
+  /* 終局結果バナー */
+  --shogi-banner-bg: #1e4230;
+  --shogi-banner-border: #8eb09a;
+  --shogi-banner-text: #f4faf6;
+
+  /* 成り選択ダイアログ */
+  --shogi-dialog-backdrop: rgba(14, 30, 22, 0.56);
+  --shogi-dialog-bg: #f6faf7;
+  --shogi-dialog-border: #2a543e;
+  --shogi-dialog-shadow: 0 18px 40px rgba(14, 30, 22, 0.36);
+  --shogi-dialog-text: #1a2c22;
+
+  /* 棋譜パネル・再生中バッジ・ファイル通知 */
+  --shogi-kifu-bg: rgba(246, 250, 247, 0.94);
+  --shogi-kifu-header-bg: #e1ede5;
+  --shogi-kifu-border: #2a543e;
+  --shogi-kifu-row-hover-bg: #e7f1ea;
+  --shogi-kifu-row-active-bg: #1e4230;
+  --shogi-kifu-row-active-text: #f4faf6;
+  --shogi-replay-badge-bg: #1b5e9e;
+  --shogi-replay-badge-text: #f5f9ff;
+  --shogi-notice-info-bg: #edf4fc;
+  --shogi-notice-info-border: #8cb2dc;
+  --shogi-notice-info-text: #1c3f68;
+  --shogi-notice-error-bg: #fff1ef;
+  --shogi-notice-error-border: #d9827b;
+  --shogi-notice-error-text: #8f1d18;
+  --shogi-notice-close-hover-bg: rgba(0, 0, 0, 0.08);
 }

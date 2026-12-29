@@ -28,7 +28,7 @@
   justify-content: space-between;
   padding-bottom: 6px;
   margin-bottom: 8px;
-  border-bottom: 1px solid rgba(90, 61, 28, 0.35);
+  border-bottom: 1px solid var(--shogi-stand-header-border);
 }
 
 .piece-stand__title {
