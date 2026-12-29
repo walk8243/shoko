@@ -826,4 +826,76 @@ describe('kif: 異常系・厳密バリデーション', () => {
       /cannot be promoted/i,
     );
   });
+
+  it('外部将棋ソフト（Kifu for Windows / 将棋所等）のしおり行・拡張ヘッダ・HH:MM:SS/小数秒消費時間を許容する', () => {
+    const externalKif = [
+      '# ---- Kifu for Windows V7 ----',
+      '棋譜番号：42',
+      '対局日：2026/12/29',
+      'イベント：テスト棋戦',
+      'サイト：ローカル対局',
+      '先手持ち時間：00:10:00',
+      '後手持ち時間：00:10:00',
+      '先手段位：三段',
+      '後手段位：三段',
+      '作品番号：100',
+      '作者：テスト作者',
+      '手番：先手',
+      '手合割：平手　　',
+      '&序盤の分岐',
+      '手数----指手---------消費時間--',
+      '   1 ７六歩(77)   (00:00:01/00:00:01)',
+      '&中盤のしおり',
+      '   2 ３四歩(33)   ( 0:02.5/00:00:03.5)',
+      '   3 投了         ( 0:00/00:00:03.5)',
+      'まで2手で後手の勝ち',
+    ].join('\r\n');
+
+    const parsed = parseKif(externalKif);
+    expect(parsed.history).toHaveLength(2);
+    expect(parsed.finalStatus).toEqual({
+      type: 'resigned',
+      winner: 'gote',
+      loser: 'sente',
+    });
+
+    // BOD + 「手番：後手」（単独の「後手番」行なし）でも後手番として復元される
+    const bodWithTurnHeader = [
+      '手番：後手',
+      '後手の持駒：なし',
+      '  ９ ８ ７ ６ ５ ４ ３ ２ １',
+      '+---------------------------+',
+      '| ・ ・ ・ ・v玉 ・ ・ ・ ・|一',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|二',
+      '| ・ ・ ・ ・ ・ ・v歩 ・ ・|三',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|四',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|五',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|六',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|七',
+      '| ・ ・ ・ ・ ・ ・ ・ ・ ・|八',
+      '| ・ ・ ・ ・ 玉 ・ ・ ・ ・|九',
+      '+---------------------------+',
+      '先手の持駒：なし',
+      '手数----指手---------消費時間--',
+      '   1 ３四歩(33)',
+    ].join('\n');
+    const parsedBodTurn = parseKif(bodWithTurnHeader);
+    expect(parsedBodTurn.initialState.turn).toBe('gote');
+    expect(parsedBodTurn.history).toHaveLength(1);
+
+    // 「手番」と BOD 手番の矛盾・重複・未対応値・初期局面なしは拒否される
+    expect(() =>
+      parseKif(bodWithTurnHeader.replace('手数----', '先手番\n手数----')),
+    ).toThrowError(/conflicting turn/i);
+    expect(() =>
+      parseKif('手番：先手\n手番：先手\n手合割：平手\n'),
+    ).toThrowError(/duplicate/i);
+    expect(() => parseKif('手番：上手\n手合割：平手\n')).toThrowError(
+      /Unsupported KIF turn/i,
+    );
+    expect(() => parseKif('手番：先手\n')).toThrowError(/initial position/i);
+
+    // しおり行のみのファイル（初期局面なし）は拒否される
+    expect(() => parseKif('&しおりのみ\n')).toThrowError();
+  });
 });

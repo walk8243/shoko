@@ -697,6 +697,20 @@ describe('App: 棋譜一覧・再生操作・ファイル保存読込', () => {
     });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+
+    // サイズ上限超過エラー時は既存対局状態を維持してエラー通知を表示
+    openMock.mockRejectedValueOnce(
+      new Error('ファイルサイズが上限（1 MB）を超えています（huge.kif）。'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+    expect(screen.getByRole('alert').textContent).toContain('上限（1 MB）');
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    expect(
+      getCell(container, '76').querySelector('[data-piece-type="pawn"]'),
+    ).toBeTruthy();
   });
 
   it('入力要素フォーカス中および成りダイアログ表示中は Ctrl+S / Ctrl+O を無視する', () => {

@@ -9,7 +9,8 @@
     "core:default",
     "dialog:allow-open",
     "dialog:allow-save",
-    "fs:allow-read-text-file",
+    "fs:allow-stat",
+    "fs:allow-read-file",
     "fs:allow-write-text-file"
   ]
 }

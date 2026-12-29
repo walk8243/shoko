@@ -181,25 +181,62 @@ const HAND_PIECE_LABEL_TO_TYPE: ReadonlyMap<string, HandPieceType> = new Map([
 const ALLOWED_METADATA_KEYS: ReadonlySet<string> = new Set([
   '開始日時',
   '終了日時',
+  '対局日',
+  '日付',
   '棋戦',
+  '大会',
+  'イベント',
   '戦型',
   '場所',
+  '対局場所',
+  'サイト',
   '持ち時間',
+  '先手持ち時間',
+  '後手持ち時間',
+  '上手持ち時間',
+  '下手持ち時間',
+  '制限時間',
+  '考慮時間',
+  '加算時間',
+  'フィッシャー',
   '消費時間',
+  '先手消費時間',
+  '後手消費時間',
+  '上手消費時間',
+  '下手消費時間',
+  '時間',
+  '秒読み',
   '先手',
   '後手',
   '上手',
   '下手',
+  '先手省略名',
+  '後手省略名',
+  '先手段位',
+  '後手段位',
+  '先手レーティング',
+  '後手レーティング',
   '表題',
+  '棋譜番号',
+  '作品番号',
+  '作品名',
+  '作者',
+  '発表誌',
+  '発表年月',
+  '出典',
+  '手数',
+  '完全性',
+  '分類',
+  '受賞',
+  'ヒント',
+  '詰め手数',
+  '結果',
+  '終局理由',
   '記録係',
   '読み上げ',
   '解説',
   '備考',
-  '先手省略名',
-  '後手省略名',
   '対局ID',
-  '時間',
-  '秒読み',
   'バージョン',
 ]);
 
@@ -208,7 +245,7 @@ const STANDARD_INITIAL_POSITION_KEY = serializePositionKey(
 );
 
 const CONSUMPTION_TIME_SUFFIX =
-  /\s*\(\s*\d{1,3}:\d{2}(?:\s*\/\s*\d{1,3}:\d{2}(?::\d{2})?)?\s*\)\s*$/;
+  /\s*\(\s*\d{1,3}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s*\/\s*\d{1,3}:\d{2}(?::\d{2})?(?:\.\d+)?)?\s*\)\s*$/;
 const DROP_MOVE_PATTERN =
   /^([１-９1-9][一二三四五六七八九])(飛|角|金|銀|桂|香|歩)打$/;
 const BOARD_MOVE_PATTERN =
@@ -780,7 +817,7 @@ const KNOWN_TERMINAL_WORDS: ReadonlySet<string> = new Set([
   '反則負け',
 ]);
 
-/** UTF-8 KIF 形式文字列を解析・全手順検証し `GameSession` を復元する */
+/** KIF 形式文字列を解析・全手順検証し `GameSession` を復元する */
 export function parseKif(kifText: string): GameSession {
   const normalized = kifText
     .replace(/^\uFEFF/, '')
@@ -805,6 +842,7 @@ export function parseKif(kifText: string): GameSession {
   let bodRowCount = 0;
   let bodBorderCount = 0;
   let bodTurn: Player | null = null;
+  let headerTurn: Player | null = null;
 
   let session: GameSession | null = null;
   let expectedPly = 1;
@@ -813,6 +851,12 @@ export function parseKif(kifText: string): GameSession {
   let summarySeen = false;
 
   const buildInitialSession = (): GameSession => {
+    if (headerTurn !== null && bodTurn !== null && headerTurn !== bodTurn) {
+      throw new Error(
+        'Invalid KIF: conflicting turn indicators ("手番" header and BOD turn).',
+      );
+    }
+
     const anyBodMarker =
       hasBod ||
       hasBodFileHeader ||
@@ -841,7 +885,7 @@ export function parseKif(kifText: string): GameSession {
       return createGameSession({
         board,
         hands: { sente: senteHand, gote: goteHand },
-        turn: bodTurn ?? 'sente',
+        turn: bodTurn ?? headerTurn ?? 'sente',
       });
     }
 
@@ -852,7 +896,12 @@ export function parseKif(kifText: string): GameSession {
     }
 
     if (hasHandicapHirate) {
-      return createGameSession();
+      const initial = createInitialGameState();
+      return createGameSession(
+        headerTurn !== null && headerTurn !== initial.turn
+          ? { ...initial, turn: headerTurn }
+          : initial,
+      );
     }
 
     throw new Error(
@@ -865,7 +914,8 @@ export function parseKif(kifText: string): GameSession {
     if (
       trimmed.length === 0 ||
       trimmed.startsWith('#') ||
-      trimmed.startsWith('*')
+      trimmed.startsWith('*') ||
+      trimmed.startsWith('&')
     ) {
       continue;
     }
@@ -960,6 +1010,21 @@ export function parseKif(kifText: string): GameSession {
             continue;
           }
           throw new Error(`Unsupported KIF handicap: "${value}".`);
+        }
+
+        if (key === '手番') {
+          if (headerTurn !== null) {
+            throw new Error('Invalid KIF: duplicate "手番" header.');
+          }
+          if (value === '先手' || value === '先手番') {
+            headerTurn = 'sente';
+            continue;
+          }
+          if (value === '後手' || value === '後手番') {
+            headerTurn = 'gote';
+            continue;
+          }
+          throw new Error(`Unsupported KIF turn: "${value}".`);
         }
 
         if (key === '後手の持駒') {
