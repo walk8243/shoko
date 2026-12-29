@@ -826,4 +826,39 @@ describe('kif: 異常系・厳密バリデーション', () => {
       /cannot be promoted/i,
     );
   });
+
+  it('外部将棋ソフト（Kifu for Windows / 将棋所等）のしおり行・拡張ヘッダ・HH:MM:SS/小数秒消費時間を許容する', () => {
+    const externalKif = [
+      '# ---- Kifu for Windows V7 ----',
+      '棋譜番号：42',
+      '対局日：2026/12/29',
+      'イベント：テスト棋戦',
+      'サイト：ローカル対局',
+      '先手持ち時間：00:10:00',
+      '後手持ち時間：00:10:00',
+      '先手段位：三段',
+      '後手段位：三段',
+      '作品番号：100',
+      '作者：テスト作者',
+      '手合割：平手　　',
+      '&序盤の分岐',
+      '手数----指手---------消費時間--',
+      '   1 ７六歩(77)   (00:00:01/00:00:01)',
+      '&中盤のしおり',
+      '   2 ３四歩(33)   ( 0:02.5/00:00:03.5)',
+      '   3 投了         ( 0:00/00:00:03.5)',
+      'まで2手で後手の勝ち',
+    ].join('\r\n');
+
+    const parsed = parseKif(externalKif);
+    expect(parsed.history).toHaveLength(2);
+    expect(parsed.finalStatus).toEqual({
+      type: 'resigned',
+      winner: 'gote',
+      loser: 'sente',
+    });
+
+    // しおり行のみのファイル（初期局面なし）は拒否される
+    expect(() => parseKif('&しおりのみ\n')).toThrowError();
+  });
 });
