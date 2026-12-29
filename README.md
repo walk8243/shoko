@@ -1,5 +1,9 @@
 # 将皇 (Shoko)
 
+<p align="center">
+  <img src="assets/icon-large.jpg" alt="将皇 (Shoko)" width="240" />
+</p>
+
 ## 概要
 将皇（しょうこう）は、シンプルで使いやすいデスクトップ将棋アプリケーションです。オフラインで動作する軽量な将棋アプリとして、初心者から上級者まで幅広いユーザーに対応します。
 
@@ -100,6 +104,9 @@ npm run build:app
 
 # ビルド済みフロントエンドをローカルプレビュー（Vite）
 npm run preview
+
+# アプリアイコン・ブラウザ用アイコンを一括再生成（assets/ から生成）
+npm run icons:generate
 ```
 
 ### Rust / Tauri バックエンド（`src-tauri`）
