@@ -12,6 +12,17 @@ export interface PromotionDialogProps {
   readonly onCancel: () => void;
 }
 
+function isDisabledElement(element: HTMLElement): boolean {
+  if (element.hasAttribute('disabled')) {
+    return true;
+  }
+  return (
+    'disabled' in element &&
+    typeof element.disabled === 'boolean' &&
+    element.disabled
+  );
+}
+
 export function PromotionDialog({
   pieceType,
   owner,
@@ -22,18 +33,19 @@ export function PromotionDialog({
 }: PromotionDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const promoteButtonRef = useRef<HTMLButtonElement | null>(null);
+  // DOM の disabled 反映で activeElement が外れる前の初回レンダー時点で元のフォーカス要素を捕捉する
+  const previousFocusRef = useRef<HTMLElement | null>(
+    typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
 
   useEffect(() => {
-    const previousFocus =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const previousFocus = previousFocusRef.current;
     promoteButtonRef.current?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') {
-        return;
-      }
       const dialogEl = dialogRef.current;
       if (dialogEl === null) {
         return;
@@ -49,27 +61,61 @@ export function PromotionDialog({
         return;
       }
 
-      if (event.shiftKey) {
-        if (
-          document.activeElement === first ||
+      if (event.key === 'Tab') {
+        if (event.shiftKey) {
+          if (
+            document.activeElement === first ||
+            !dialogEl.contains(document.activeElement)
+          ) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (
+          document.activeElement === last ||
           !dialogEl.contains(document.activeElement)
         ) {
           event.preventDefault();
-          last.focus();
+          first.focus();
         }
-      } else if (
-        document.activeElement === last ||
-        !dialogEl.contains(document.activeElement)
+        return;
+      }
+
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+
+      if (
+        event.key === 'ArrowRight' ||
+        event.key === 'ArrowDown' ||
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowUp'
       ) {
         event.preventDefault();
-        first.focus();
+        const currentIndex =
+          document.activeElement instanceof HTMLElement
+            ? focusables.indexOf(document.activeElement)
+            : -1;
+        const delta =
+          event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+        const nextIndex =
+          currentIndex === -1
+            ? delta > 0
+              ? 0
+              : focusables.length - 1
+            : (currentIndex + delta + focusables.length) % focusables.length;
+        focusables[nextIndex]?.focus();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      if (previousFocus?.isConnected) {
+      if (
+        previousFocus !== null &&
+        previousFocus !== document.body &&
+        previousFocus.isConnected &&
+        !isDisabledElement(previousFocus)
+      ) {
         previousFocus.focus();
       }
     };

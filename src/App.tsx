@@ -40,6 +40,7 @@ export function App({ initialState, fileIO }: AppProps) {
   const { themeId, handleThemeChange } = useTheme();
   const {
     session,
+    activePosition,
     selection,
     pendingPromotion,
     pendingConfirm,
@@ -58,6 +59,7 @@ export function App({ initialState, fileIO }: AppProps) {
     lastMoveCoords,
     legalTargetCoords,
     captureTargetCoords,
+    handleActivePositionChange,
     handleCellClick,
     handleHandPieceClick,
     handlePromotionChoice,
@@ -262,6 +264,8 @@ export function App({ initialState, fileIO }: AppProps) {
         <ShogiBoard
           board={session.state.board}
           isFlipped={isFlipped}
+          activePosition={activePosition}
+          onActivePositionChange={handleActivePositionChange}
           selectedPosition={selectedBoardPosition}
           legalTargetCoords={legalTargetCoords}
           captureTargetCoords={captureTargetCoords}
@@ -314,6 +318,7 @@ export function App({ initialState, fileIO }: AppProps) {
             pendingConfirm === 'newGame' ? '新規対局を開始' : '投了する'
           }
           variant={pendingConfirm === 'resign' ? 'danger' : 'default'}
+          restoreFocusOnConfirm={pendingConfirm !== 'newGame'}
           onConfirm={handleConfirmAction}
           onCancel={handleCancelConfirm}
         />

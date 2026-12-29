@@ -5,7 +5,7 @@ import {
   type FileIOAdapter,
   parseLoadedGameFile,
 } from '@/services/fileIO';
-import { positionsEqual } from '@/shogi/board';
+import { DEFAULT_ACTIVE_BOARD_POSITION, positionsEqual } from '@/shogi/board';
 import {
   createGameSession,
   goToEnd,
@@ -101,6 +101,7 @@ function formatErrorMessage(error: unknown): string {
 
 export interface UseShogiGameResult {
   readonly session: GameSession;
+  readonly activePosition: BoardPosition;
   readonly selection: Selection | null;
   readonly pendingPromotion: PendingPromotion | null;
   readonly pendingConfirm: PendingConfirmAction | null;
@@ -119,6 +120,7 @@ export interface UseShogiGameResult {
   readonly lastMoveCoords: ReadonlySet<string>;
   readonly legalTargetCoords: ReadonlySet<string>;
   readonly captureTargetCoords: ReadonlySet<string>;
+  readonly handleActivePositionChange: (position: BoardPosition) => void;
   readonly handleCellClick: (position: BoardPosition) => void;
   readonly handleHandPieceClick: (
     owner: Player,
@@ -149,6 +151,9 @@ export function useShogiGame(
 ): UseShogiGameResult {
   const [session, setSession] = useState<GameSession>(() =>
     createGameSession(initialState),
+  );
+  const [activePosition, setActivePosition] = useState<BoardPosition>(
+    DEFAULT_ACTIVE_BOARD_POSITION,
   );
   const [selection, setSelection] = useState<Selection | null>(null);
   const [pendingPromotion, setPendingPromotion] =
@@ -227,11 +232,19 @@ export function useShogiGame(
     return { legalTargetCoords: targets, captureTargetCoords: captures };
   }, [legalMovesForSelection, session.state.board]);
 
+  const handleActivePositionChange = useCallback((next: BoardPosition) => {
+    setActivePosition((prev) => (positionsEqual(prev, next) ? prev : next));
+  }, []);
+
   const handleCellClick = useCallback(
     (position: BoardPosition) => {
       if (isGameOver || isModalOpen || isFileBusyRef.current) {
         return;
       }
+
+      setActivePosition((prev) =>
+        positionsEqual(prev, position) ? prev : position,
+      );
 
       if (selection !== null) {
         const matching = legalMovesForSelection.filter((move) =>
@@ -342,6 +355,7 @@ export function useShogiGame(
 
   const executeNewGame = useCallback(() => {
     setSession(resetGame());
+    setActivePosition(DEFAULT_ACTIVE_BOARD_POSITION);
     setSelection(null);
     setPendingPromotion(null);
     setPendingConfirm(null);
@@ -548,6 +562,7 @@ export function useShogiGame(
       const nextSession = parseLoadedGameFile(loaded);
       if (isMountedRef.current) {
         setSession(nextSession);
+        setActivePosition(DEFAULT_ACTIVE_BOARD_POSITION);
         setSelection(null);
         setPendingPromotion(null);
         setPendingConfirm(null);
@@ -587,6 +602,7 @@ export function useShogiGame(
           event.preventDefault();
           handleCancelPromotion();
         } else if (selection !== null) {
+          event.preventDefault();
           setSelection(null);
         }
         return;
@@ -635,6 +651,7 @@ export function useShogiGame(
 
   return {
     session,
+    activePosition,
     selection,
     pendingPromotion,
     pendingConfirm,
@@ -653,6 +670,7 @@ export function useShogiGame(
     lastMoveCoords,
     legalTargetCoords,
     captureTargetCoords,
+    handleActivePositionChange,
     handleCellClick,
     handleHandPieceClick,
     handlePromotionChoice,
