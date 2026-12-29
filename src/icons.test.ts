@@ -178,6 +178,85 @@ function parseIco(buffer: Buffer): IcoEntry[] {
   return entries;
 }
 
+function parseJpegDimensions(buffer: Buffer): {
+  readonly width: number;
+  readonly height: number;
+} {
+  expect(buffer.length).toBeGreaterThanOrEqual(4);
+  expect(byteAt(buffer, 0)).toBe(0xff);
+  expect(byteAt(buffer, 1)).toBe(0xd8);
+
+  let offset = 2;
+  while (offset + 4 <= buffer.length) {
+    expect(byteAt(buffer, offset)).toBe(0xff);
+    while (offset < buffer.length && byteAt(buffer, offset) === 0xff) {
+      offset++;
+    }
+    const marker = byteAt(buffer, offset);
+    offset++;
+
+    if (marker === 0xd9 || marker === 0xda) {
+      break;
+    }
+    expect(offset + 2).toBeLessThanOrEqual(buffer.length);
+    const segmentLength = buffer.readUInt16BE(offset);
+    expect(segmentLength).toBeGreaterThanOrEqual(2);
+    expect(offset + segmentLength).toBeLessThanOrEqual(buffer.length);
+
+    // SOF0 (Baseline DCT) or SOF2 (Progressive DCT)
+    if (marker === 0xc0 || marker === 0xc2) {
+      expect(segmentLength).toBeGreaterThanOrEqual(7);
+      const height = buffer.readUInt16BE(offset + 3);
+      const width = buffer.readUInt16BE(offset + 5);
+      return { width, height };
+    }
+    offset += segmentLength;
+  }
+
+  throw new Error('JPEG SOF marker not found');
+}
+
+function decodeIcnsPackBitsCorner(payload: Buffer, size: number): Rgb {
+  const pixelCount = size * size;
+  const expectedLength = pixelCount * 3;
+  const planar = new Uint8Array(expectedLength);
+
+  let srcOffset = 0;
+  let dstOffset = 0;
+  while (srcOffset < payload.length && dstOffset < expectedLength) {
+    const control = byteAt(payload, srcOffset);
+    srcOffset++;
+    if (control < 0x80) {
+      const count = control + 1;
+      expect(srcOffset + count).toBeLessThanOrEqual(payload.length);
+      expect(dstOffset + count).toBeLessThanOrEqual(expectedLength);
+      for (let i = 0; i < count; i++) {
+        planar[dstOffset + i] = byteAt(payload, srcOffset + i);
+      }
+      srcOffset += count;
+      dstOffset += count;
+    } else {
+      const count = control - 125;
+      expect(srcOffset).toBeLessThan(payload.length);
+      expect(dstOffset + count).toBeLessThanOrEqual(expectedLength);
+      const repeated = byteAt(payload, srcOffset);
+      srcOffset++;
+      planar.fill(repeated, dstOffset, dstOffset + count);
+      dstOffset += count;
+    }
+  }
+
+  expect(srcOffset).toBe(payload.length);
+  expect(dstOffset).toBe(expectedLength);
+
+  const bottomLeftIndex = (size - 1) * size;
+  return [
+    byteAt(planar, bottomLeftIndex),
+    byteAt(planar, pixelCount + bottomLeftIndex),
+    byteAt(planar, pixelCount * 2 + bottomLeftIndex),
+  ];
+}
+
 function parseIcns(buffer: Buffer): IcnsChunk[] {
   expect(buffer.length).toBeGreaterThanOrEqual(8);
   expect(buffer.toString('ascii', 0, 4)).toBe('icns');
@@ -224,16 +303,16 @@ function assertPngSpec(
 }
 
 describe('アプリアイコン・ブラウザアイコン資産', () => {
-  it('マスター画像2種が存在し、有効な JPEG である', () => {
+  it('マスター画像2種が存在し、2000x2000 の有効な JPEG である', () => {
     for (const fileName of ['icon-small.jpg', 'icon-large.jpg']) {
       const filePath = path.join(ASSETS_DIR, fileName);
       expect(fs.existsSync(filePath), `${fileName} should exist`).toBe(true);
-      const header = fs.readFileSync(filePath).subarray(0, 3);
-      expect(Array.from(header)).toEqual([0xff, 0xd8, 0xff]);
+      const dims = parseJpegDimensions(fs.readFileSync(filePath));
+      expect(dims, fileName).toEqual({ width: 2000, height: 2000 });
     }
   });
 
-  it('src-tauri/icons/ の単体 PNG が128px境界で小・大デザインに使い分けられている', () => {
+  it('src-tauri/icons/ の単体 PNG が128px境界で小・大デザインに使い分けられ、不要なサブディレクトリが含まれない', () => {
     const smallSpecs: readonly (readonly [string, number])[] = [
       ['32x32.png', 32],
       ['64x64.png', 64],
@@ -260,6 +339,14 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
     for (const [fileName, size] of largeSpecs) {
       assertPngSpec(path.join(TAURI_ICONS_DIR, fileName), size, 'large');
     }
+
+    const expectedFiles = [
+      ...smallSpecs.map(([fileName]) => fileName),
+      ...largeSpecs.map(([fileName]) => fileName),
+      'icon.ico',
+      'icon.icns',
+    ].sort();
+    expect(fs.readdirSync(TAURI_ICONS_DIR).sort()).toEqual(expectedFiles);
   });
 
   it('src-tauri/icons/icon.ico と public/favicon.ico が期待通りのマルチ解像度・デザイン構成になっている', () => {
@@ -367,6 +454,26 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
           `ICNS ${osType} bottomLeft=${decoded.bottomLeft.join(',')}`,
         ).toBe(true);
       }
+    }
+
+    const packBitsSpecs: readonly (readonly [string, string, number])[] = [
+      ['is32', 's8mk', 16],
+      ['il32', 'l8mk', 32],
+    ];
+    for (const [rgbType, maskType, size] of packBitsSpecs) {
+      const rgbChunk = byType.get(rgbType);
+      const maskChunk = byType.get(maskType);
+      expect(rgbChunk, `ICNS chunk ${rgbType} should exist`).toBeDefined();
+      expect(maskChunk, `ICNS chunk ${maskType} should exist`).toBeDefined();
+      if (!rgbChunk || !maskChunk) {
+        continue;
+      }
+      const bottomLeft = decodeIcnsPackBitsCorner(rgbChunk.payload, size);
+      expect(
+        isSmallDesignCorner(bottomLeft),
+        `ICNS ${rgbType} bottomLeft=${bottomLeft.join(',')}`,
+      ).toBe(true);
+      expect(maskChunk.payload.length, maskType).toBe(size * size);
     }
   });
 

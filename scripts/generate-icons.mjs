@@ -1,8 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run as runTauriCli } from '@tauri-apps/cli';
+
+const require = createRequire(import.meta.url);
+const TAURI_CLI_BIN = require.resolve('@tauri-apps/cli/tauri.js');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -59,6 +63,13 @@ function assertFileExists(filePath) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`Required file not found: ${filePath}`);
   }
+}
+
+function runTauriIcon(args) {
+  execFileSync(process.execPath, [TAURI_CLI_BIN, 'icon', ...args], {
+    cwd: ROOT_DIR,
+    stdio: 'inherit',
+  });
 }
 
 function parseIco(buffer) {
@@ -137,6 +148,20 @@ function mergeIco(smallBuf, largeBuf) {
     }
     return entry;
   });
+
+  const hasSmall = merged.some(
+    (entry) =>
+      entry.width < LARGE_ICON_MIN_PX && entry.height < LARGE_ICON_MIN_PX,
+  );
+  const hasLarge = merged.some(
+    (entry) =>
+      entry.width >= LARGE_ICON_MIN_PX || entry.height >= LARGE_ICON_MIN_PX,
+  );
+  if (!hasSmall || !hasLarge) {
+    throw new Error(
+      `Merged ICO must include both <${LARGE_ICON_MIN_PX}px and >=${LARGE_ICON_MIN_PX}px entries`,
+    );
+  }
 
   return buildIco(merged);
 }
@@ -237,7 +262,7 @@ function mergeIcns(smallBuf, largeBuf) {
   return buildIcns(merged);
 }
 
-async function main() {
+function main() {
   assertFileExists(SMALL_MASTER);
   assertFileExists(LARGE_MASTER);
 
@@ -252,16 +277,10 @@ async function main() {
       fs.mkdirSync(dir, { recursive: true });
     }
 
-    await runTauriCli(['icon', SMALL_MASTER, '-o', smallDir], 'tauri');
-    await runTauriCli(['icon', LARGE_MASTER, '-o', largeDir], 'tauri');
-    await runTauriCli(
-      ['icon', SMALL_MASTER, '-o', webSmallDir, '-p', '16', '-p', '32'],
-      'tauri',
-    );
-    await runTauriCli(
-      ['icon', LARGE_MASTER, '-o', webLargeDir, '-p', '180'],
-      'tauri',
-    );
+    runTauriIcon([SMALL_MASTER, '-o', smallDir]);
+    runTauriIcon([LARGE_MASTER, '-o', largeDir]);
+    runTauriIcon([SMALL_MASTER, '-o', webSmallDir, '-p', '16', '-p', '32']);
+    runTauriIcon([LARGE_MASTER, '-o', webLargeDir, '-p', '180']);
 
     fs.mkdirSync(TAURI_ICONS_DIR, { recursive: true });
     for (const fileName of SMALL_TAURI_PNGS) {
@@ -317,7 +336,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+try {
+  main();
+} catch (err) {
   console.error(err);
   process.exit(1);
-});
+}
