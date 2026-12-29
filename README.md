@@ -52,7 +52,7 @@ npm run build:app
 ### 必要条件
 - Node.js (v26.0.0以上)
 - npm (v11.0.0以上)
-- Rust (`rustup` / `cargo`)
+- Rust (1.94.0以上、`rustup` / `cargo`)
 - OS の WebView / ビルド前提環境
   - Windows: Microsoft Edge WebView2、Visual Studio C++ Build Tools
   - macOS: Xcode Command Line Tools
@@ -63,7 +63,7 @@ npm run build:app
 ### 必要条件
 - Node.js (v26.0.0以上)
 - npm (v11.0.0以上)
-- Rust (`rustup` / `cargo`、`rustfmt`・`clippy` コンポーネント)
+- Rust (1.94.0以上、`rustup` / `cargo`、`rustfmt`・`clippy` コンポーネント — `rust-toolchain.toml` により `stable` チャンネルと必須コンポーネントを自動構成)
 - Git
 
 ## 開発コマンド
