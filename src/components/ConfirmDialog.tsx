@@ -10,6 +10,17 @@ export interface ConfirmDialogProps {
   readonly onCancel: () => void;
 }
 
+function isDisabledElement(element: HTMLElement): boolean {
+  if (element.hasAttribute('disabled')) {
+    return true;
+  }
+  return (
+    'disabled' in element &&
+    typeof element.disabled === 'boolean' &&
+    element.disabled
+  );
+}
+
 export function ConfirmDialog({
   title,
   description,
@@ -74,8 +85,10 @@ export function ConfirmDialog({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       if (
-        previousFocus?.isConnected &&
-        !(previousFocus instanceof HTMLButtonElement && previousFocus.disabled)
+        previousFocus !== null &&
+        previousFocus !== document.body &&
+        previousFocus.isConnected &&
+        !isDisabledElement(previousFocus)
       ) {
         previousFocus.focus();
       }

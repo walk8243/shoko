@@ -191,6 +191,7 @@ export function App({ initialState, fileIO }: AppProps) {
             type="button"
             className="file-notice__close"
             aria-label="通知を閉じる"
+            disabled={isUiLocked}
             onClick={handleDismissNotice}
           >
             ×

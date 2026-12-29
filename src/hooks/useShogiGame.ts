@@ -443,8 +443,11 @@ export function useShogiGame(
   }, [isModalOpen]);
 
   const handleDismissNotice = useCallback(() => {
+    if (isModalOpen || isFileBusyRef.current) {
+      return;
+    }
     setFileNotice(null);
-  }, []);
+  }, [isModalOpen]);
 
   const handleSaveKif = useCallback(async () => {
     if (isFileBusyRef.current || isModalOpen) {
