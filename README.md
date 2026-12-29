@@ -46,8 +46,8 @@ npm run build:app
 
 ## 動作環境
 ### 必要条件
-- Node.js (v22.0.0以上)
-- npm (v10.0.0以上)
+- Node.js (v26.0.0以上)
+- npm (v11.0.0以上)
 - Rust (`rustup` / `cargo`)
 - OS の WebView / ビルド前提環境
   - Windows: Microsoft Edge WebView2、Visual Studio C++ Build Tools
@@ -57,8 +57,8 @@ npm run build:app
 
 ## 開発環境のセットアップ
 ### 必要条件
-- Node.js (v22.0.0以上)
-- npm (v10.0.0以上)
+- Node.js (v26.0.0以上)
+- npm (v11.0.0以上)
 - Rust (`rustup` / `cargo`、`rustfmt`・`clippy` コンポーネント)
 - Git
 

@@ -18,6 +18,11 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # @types/node のメジャー世代は Node.js 実行環境（.node-version）と同期させる
+    ignore:
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
 
   # Rust / Tauri バックエンド依存関係（src-tauri/Cargo.toml / Cargo.lock）
   - package-ecosystem: "cargo"
