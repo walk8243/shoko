@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import { createEmptyHandCounts } from '@/shogi/initialPosition';
+import type { BasePieceType, PromotablePieceType } from '@/shogi/types';
 import { PieceStand } from './PieceStand';
 import { ShogiPiece } from './ShogiPiece';
 
@@ -109,5 +110,128 @@ describe('ShogiBoard / App', () => {
     expect(items[1]?.querySelector('.piece-stand__count')?.textContent).toBe(
       '3',
     );
+  });
+
+  it('ShogiPiece が全駒種（成駒含む）に5段階のサイズランクを盤上・持ち駒の両方で付与する', () => {
+    const expectedRanks: readonly (readonly [
+      BasePieceType,
+      'xl' | 'lg' | 'md' | 'sm' | 'xs',
+    ])[] = [
+      ['king', 'xl'],
+      ['rook', 'lg'],
+      ['bishop', 'lg'],
+      ['gold', 'md'],
+      ['silver', 'md'],
+      ['knight', 'sm'],
+      ['lance', 'sm'],
+      ['pawn', 'xs'],
+    ];
+
+    const promotedChecks: readonly (readonly [
+      PromotablePieceType,
+      'lg' | 'md' | 'sm' | 'xs',
+    ])[] = [
+      ['rook', 'lg'],
+      ['bishop', 'lg'],
+      ['silver', 'md'],
+      ['knight', 'sm'],
+      ['lance', 'sm'],
+      ['pawn', 'xs'],
+    ];
+
+    for (const size of ['board', 'hand'] as const) {
+      const { container } = render(
+        <>
+          {expectedRanks.map(([type]) => (
+            <ShogiPiece
+              key={`${size}-${type}`}
+              piece={{ owner: 'sente', type, promoted: false }}
+              size={size}
+            />
+          ))}
+          {promotedChecks.map(([type]) => (
+            <ShogiPiece
+              key={`${size}-promoted-${type}`}
+              piece={{ owner: 'sente', type, promoted: true }}
+              size={size}
+            />
+          ))}
+        </>,
+      );
+
+      const rendered = container.querySelectorAll('[data-piece-type]');
+      expect(rendered).toHaveLength(
+        expectedRanks.length + promotedChecks.length,
+      );
+
+      expectedRanks.forEach(([type, rank], index) => {
+        const el = rendered[index];
+        expect(el?.getAttribute('data-piece-type')).toBe(type);
+        expect(el?.getAttribute('data-size-rank')).toBe(rank);
+        expect(el?.classList.contains(`shogi-piece--size-${rank}`)).toBe(true);
+        expect(el?.classList.contains(`shogi-piece--${size}`)).toBe(true);
+      });
+
+      promotedChecks.forEach(([type, rank], index) => {
+        const el = rendered[expectedRanks.length + index];
+        expect(el?.getAttribute('data-piece-type')).toBe(type);
+        expect(el?.getAttribute('data-promoted')).toBe('true');
+        expect(el?.getAttribute('data-size-rank')).toBe(rank);
+        expect(el?.classList.contains(`shogi-piece--size-${rank}`)).toBe(true);
+      });
+
+      cleanup();
+    }
+  });
+
+  it('ShogiPiece と PieceStand が isFlipped に応じて向きと配置位置を反転する', () => {
+    const hand = {
+      ...createEmptyHandCounts(),
+      rook: 2,
+    };
+    const { container } = render(
+      <>
+        <ShogiPiece
+          piece={{ owner: 'sente', type: 'pawn', promoted: false }}
+          isFlipped
+        />
+        <ShogiPiece
+          piece={{ owner: 'gote', type: 'pawn', promoted: false }}
+          isFlipped
+        />
+        <PieceStand owner="sente" hand={hand} isFlipped />
+        <PieceStand owner="gote" hand={hand} isFlipped />
+      </>,
+    );
+
+    const standalonePieces = Array.from(container.children).filter((el) =>
+      el.hasAttribute('data-piece-type'),
+    );
+    expect(standalonePieces[0]?.getAttribute('data-orientation')).toBe('down');
+    expect(
+      standalonePieces[0]?.classList.contains('shogi-piece--inverted'),
+    ).toBe(true);
+    expect(standalonePieces[1]?.getAttribute('data-orientation')).toBe('up');
+    expect(
+      standalonePieces[1]?.classList.contains('shogi-piece--inverted'),
+    ).toBe(false);
+
+    const senteStand = screen.getByLabelText('先手の駒台');
+    const goteStand = screen.getByLabelText('後手の駒台');
+    expect(senteStand.getAttribute('data-position')).toBe('top');
+    expect(senteStand.classList.contains('piece-stand--top')).toBe(true);
+    expect(
+      senteStand
+        .querySelector('[data-piece-type="rook"]')
+        ?.getAttribute('data-orientation'),
+    ).toBe('down');
+
+    expect(goteStand.getAttribute('data-position')).toBe('bottom');
+    expect(goteStand.classList.contains('piece-stand--bottom')).toBe(true);
+    expect(
+      goteStand
+        .querySelector('[data-piece-type="rook"]')
+        ?.getAttribute('data-orientation'),
+    ).toBe('up');
   });
 });
