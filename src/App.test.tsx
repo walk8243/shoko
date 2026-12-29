@@ -227,12 +227,18 @@ describe('App: 2人対戦UIと操作フロー', () => {
       within(senteStand).getByRole('button', { name: '金 1枚' }),
     ).toBeTruthy();
 
-    // 入力要素フォーカス中は Ctrl+Z / Ctrl+N を無視する
+    // 投了（確認ダイアログで確定）し、入力要素フォーカス中は Ctrl+Z / Ctrl+N を無視する
+    fireEvent.click(screen.getByRole('button', { name: '投了' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '投了する',
+      }),
+    );
+    expect(screen.getByText('投了 — ☖ 後手の勝ち')).toBeTruthy();
+
     const input = document.createElement('input');
     document.body.appendChild(input);
     input.focus();
-    fireEvent.click(screen.getByRole('button', { name: '投了' }));
-    expect(screen.getByText('投了 — ☖ 後手の勝ち')).toBeTruthy();
     fireEvent.keyDown(input, { key: 'z', ctrlKey: true });
     expect(screen.getByText('投了 — ☖ 後手の勝ち')).toBeTruthy();
     fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
@@ -814,5 +820,212 @@ describe('App: 棋譜一覧・再生操作・ファイル保存読込', () => {
       (screen.getByRole('button', { name: '棋譜保存' }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+  });
+});
+
+describe('App: 新規対局・投了の確認ダイアログ', () => {
+  function createMockFileIO(): {
+    adapter: FileIOAdapter;
+    saveMock: ReturnType<typeof vi.fn<FileIOAdapter['saveTextFile']>>;
+    openMock: ReturnType<typeof vi.fn<FileIOAdapter['openTextFile']>>;
+  } {
+    const saveMock = vi.fn<FileIOAdapter['saveTextFile']>();
+    const openMock = vi.fn<FileIOAdapter['openTextFile']>();
+    return {
+      adapter: {
+        saveTextFile: saveMock,
+        openTextFile: openMock,
+      },
+      saveMock,
+      openMock,
+    };
+  }
+
+  it('新規対局は進行中（過去手再生中含む）のみ確認し、0手時・終局後は即リセットされる', () => {
+    const { container } = render(<App />);
+    const kifuPanel = screen.getByLabelText('棋譜');
+
+    // 0手時はボタン・Ctrl+N ともに確認なしで即実行
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // 2手進めて 2七 を選択中に「新規対局」ボタン → キャンセルで状態・選択維持
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    fireEvent.click(getCell(container, '33'));
+    fireEvent.click(getCell(container, '34'));
+    fireEvent.click(getCell(container, '27'));
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    let dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('新規対局を開始しますか？')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+
+    // Ctrl+N → Esc キャンセルでも対局・選択維持
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+
+    // 初手（0手目・再生中）表示中でも履歴が1手以上あれば Cmd+N で確認→確定でリセット
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: '初手' }));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('0手目');
+    expect(screen.getByText('再生中（全2手）')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'n', metaKey: true });
+    dialog = screen.getByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: '新規対局を開始' }),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('0手目');
+    expect(screen.queryByText(/再生中/)).toBeNull();
+    expect(within(kifuPanel).queryByText('☗７六歩')).toBeNull();
+
+    // 投了確定後の終局画面では確認なしで即リセットされる
+    fireEvent.click(screen.getByRole('button', { name: '投了' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '投了する',
+      }),
+    );
+    expect(screen.getByText('投了 — ☖ 後手の勝ち')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/投了 —/)).toBeNull();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('0手目');
+  });
+
+  it('投了は対局中なら0手目から手番を明示した確認ダイアログを表示し、キャンセル・Esc・確定が機能する', () => {
+    const { container } = render(<App />);
+
+    // 0手目（先手番）でも確認ダイアログを表示しキャンセルで維持
+    fireEvent.click(screen.getByRole('button', { name: '投了' }));
+    let dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('投了しますか？')).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        '現在の手番（☗ 先手）の負けとして対局を終了します。',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'キャンセル' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/投了 —/)).toBeNull();
+
+    // 1手進めた後（後手番）に投了 → Esc で継続 → 確定で先手の勝ち
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+
+    fireEvent.click(screen.getByRole('button', { name: '投了' }));
+    dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).getByText(
+        '現在の手番（☖ 後手）の負けとして対局を終了します。',
+      ),
+    ).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/投了 —/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '投了' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '投了する',
+      }),
+    );
+    expect(screen.getByText('投了 — ☗ 先手の勝ち')).toBeTruthy();
+  });
+
+  it('確認ダイアログは初期フォーカスをキャンセルに置き、Tab循環・背景/ショートカットロック・フォーカス復帰を行う', () => {
+    const { adapter, saveMock, openMock } = createMockFileIO();
+    const state = makeState(
+      [
+        { file: 7, rank: 7, owner: 'sente', type: 'pawn' },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'sente',
+      { gold: 1 },
+    );
+    const { container } = render(<App initialState={state} fileIO={adapter} />);
+
+    // 1手進めてから「新規対局」ボタンにフォーカスして押下
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    const newGameBtn = screen.getByRole('button', { name: '新規対局' });
+    newGameBtn.focus();
+    fireEvent.click(newGameBtn);
+
+    const dialog = screen.getByRole('dialog');
+    const cancelBtn = within(dialog).getByRole('button', {
+      name: 'キャンセル',
+    });
+    const confirmBtn = within(dialog).getByRole('button', {
+      name: '新規対局を開始',
+    });
+
+    // 初期フォーカスは「キャンセル」
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // Shift+Tab / Tab でダイアログ内の先頭⇔末尾フォーカスが循環する
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(confirmBtn);
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // 背景 UI（盤面・駒台・ヘッダー・棋譜パネル）がすべて disabled
+    expect(getCell(container, '59').disabled).toBe(true);
+    expect(
+      (
+        within(screen.getByLabelText('先手の駒台')).getByRole('button', {
+          name: '金 1枚',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect((newGameBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '投了' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '開く' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (
+        within(screen.getByLabelText('棋譜')).getByRole('button', {
+          name: /開始局面/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // Ctrl+N / Ctrl+Z / Ctrl+S / Ctrl+O を preventDefault しつつ抑止
+    for (const key of ['n', 'z', 's', 'o']) {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        ctrlKey: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(openMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+
+    // Esc で閉じるとロックが解除され、元の「新規対局」ボタンへフォーカスが復帰する
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect((newGameBtn as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(newGameBtn);
   });
 });
