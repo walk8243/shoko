@@ -51,6 +51,8 @@ export interface PendingPromotion {
   readonly owner: Player;
 }
 
+export type PendingConfirmAction = 'newGame' | 'resign';
+
 export interface FileNotice {
   readonly kind: 'error' | 'info';
   readonly message: string;
@@ -101,6 +103,7 @@ export interface UseShogiGameResult {
   readonly session: GameSession;
   readonly selection: Selection | null;
   readonly pendingPromotion: PendingPromotion | null;
+  readonly pendingConfirm: PendingConfirmAction | null;
   readonly isGameOver: boolean;
   readonly isViewingPast: boolean;
   readonly ply: number;
@@ -122,6 +125,8 @@ export interface UseShogiGameResult {
   ) => void;
   readonly handlePromotionChoice: (promote: boolean) => void;
   readonly handleCancelPromotion: () => void;
+  readonly handleConfirmAction: () => void;
+  readonly handleCancelConfirm: () => void;
   readonly handleNewGame: () => void;
   readonly handleUndo: () => void;
   readonly handleResign: () => void;
@@ -146,8 +151,12 @@ export function useShogiGame(
   const [selection, setSelection] = useState<Selection | null>(null);
   const [pendingPromotion, setPendingPromotion] =
     useState<PendingPromotion | null>(null);
+  const [pendingConfirm, setPendingConfirm] =
+    useState<PendingConfirmAction | null>(null);
   const [isFileBusy, setIsFileBusy] = useState(false);
   const [fileNotice, setFileNotice] = useState<FileNotice | null>(null);
+
+  const isModalOpen = pendingPromotion !== null || pendingConfirm !== null;
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -217,7 +226,7 @@ export function useShogiGame(
 
   const handleCellClick = useCallback(
     (position: BoardPosition) => {
-      if (isGameOver || pendingPromotion !== null || isFileBusyRef.current) {
+      if (isGameOver || isModalOpen || isFileBusyRef.current) {
         return;
       }
 
@@ -262,8 +271,8 @@ export function useShogiGame(
     },
     [
       isGameOver,
+      isModalOpen,
       legalMovesForSelection,
-      pendingPromotion,
       selection,
       session.state.board,
       session.state.turn,
@@ -274,7 +283,7 @@ export function useShogiGame(
     (owner: Player, pieceType: HandPieceType) => {
       if (
         isGameOver ||
-        pendingPromotion !== null ||
+        isModalOpen ||
         isFileBusyRef.current ||
         owner !== session.state.turn ||
         session.state.hands[owner][pieceType] <= 0
@@ -295,7 +304,7 @@ export function useShogiGame(
     },
     [
       isGameOver,
-      pendingPromotion,
+      isModalOpen,
       selection,
       session.state.hands,
       session.state.turn,
@@ -328,88 +337,120 @@ export function useShogiGame(
     setSelection(null);
   }, []);
 
-  const handleNewGame = useCallback(() => {
-    if (pendingPromotion !== null || isFileBusyRef.current) {
-      return;
-    }
+  const executeNewGame = useCallback(() => {
     setSession(resetGame());
     setSelection(null);
     setPendingPromotion(null);
+    setPendingConfirm(null);
     setFileNotice(null);
-  }, [pendingPromotion]);
+  }, []);
+
+  const handleNewGame = useCallback(() => {
+    if (isModalOpen || isFileBusyRef.current) {
+      return;
+    }
+    const current = sessionRef.current;
+    if (current.history.length > 0 && current.status.type === 'playing') {
+      setPendingConfirm('newGame');
+      return;
+    }
+    executeNewGame();
+  }, [executeNewGame, isModalOpen]);
 
   const handleUndo = useCallback(() => {
-    if (pendingPromotion !== null || isFileBusyRef.current) {
+    if (isModalOpen || isFileBusyRef.current) {
       return;
     }
     setSession((prev) => undoMove(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, [pendingPromotion]);
+  }, [isModalOpen]);
 
   const handleResign = useCallback(() => {
-    if (pendingPromotion !== null || isFileBusyRef.current) {
+    if (isModalOpen || isFileBusyRef.current) {
+      return;
+    }
+    if (sessionRef.current.status.type !== 'playing') {
+      return;
+    }
+    setPendingConfirm('resign');
+  }, [isModalOpen]);
+
+  const handleConfirmAction = useCallback(() => {
+    if (pendingConfirm === null) {
+      return;
+    }
+    if (pendingConfirm === 'newGame') {
+      executeNewGame();
       return;
     }
     setSession((prev) => resignGame(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, [pendingPromotion]);
+    setPendingConfirm(null);
+  }, [executeNewGame, pendingConfirm]);
+
+  const handleCancelConfirm = useCallback(() => {
+    setPendingConfirm(null);
+  }, []);
 
   const handleGoToPly = useCallback(
     (targetPly: number) => {
-      if (pendingPromotion !== null || isFileBusyRef.current) {
+      if (isModalOpen || isFileBusyRef.current) {
         return;
       }
       setSession((prev) => goToPly(prev, targetPly));
       setSelection(null);
       setPendingPromotion(null);
     },
-    [pendingPromotion],
+    [isModalOpen],
   );
 
   const handleGoStart = useCallback(() => {
-    if (pendingPromotion !== null || isFileBusyRef.current) {
+    if (isModalOpen || isFileBusyRef.current) {
       return;
     }
     setSession((prev) => goToStart(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, [pendingPromotion]);
+  }, [isModalOpen]);
 
   const handleGoPrev = useCallback(() => {
-    if (pendingPromotion !== null || isFileBusyRef.current) {
+    if (isModalOpen || isFileBusyRef.current) {
       return;
     }
     setSession((prev) => goToPrev(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, [pendingPromotion]);
+  }, [isModalOpen]);
 
   const handleGoNext = useCallback(() => {
-    if (pendingPromotion !== null || isFileBusyRef.current) {
+    if (isModalOpen || isFileBusyRef.current) {
       return;
     }
     setSession((prev) => goToNext(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, [pendingPromotion]);
+  }, [isModalOpen]);
 
   const handleGoEnd = useCallback(() => {
-    if (pendingPromotion !== null || isFileBusyRef.current) {
+    if (isModalOpen || isFileBusyRef.current) {
       return;
     }
     setSession((prev) => goToEnd(prev));
     setSelection(null);
     setPendingPromotion(null);
-  }, [pendingPromotion]);
+  }, [isModalOpen]);
 
   const handleDismissNotice = useCallback(() => {
+    if (isModalOpen || isFileBusyRef.current) {
+      return;
+    }
     setFileNotice(null);
-  }, []);
+  }, [isModalOpen]);
 
   const handleSaveKif = useCallback(async () => {
-    if (isFileBusyRef.current || pendingPromotion !== null) {
+    if (isFileBusyRef.current || isModalOpen) {
       return;
     }
     isFileBusyRef.current = true;
@@ -441,10 +482,10 @@ export function useShogiGame(
         setIsFileBusy(false);
       }
     }
-  }, [fileIO, pendingPromotion]);
+  }, [fileIO, isModalOpen]);
 
   const handleSaveSfen = useCallback(async () => {
-    if (isFileBusyRef.current || pendingPromotion !== null) {
+    if (isFileBusyRef.current || isModalOpen) {
       return;
     }
     isFileBusyRef.current = true;
@@ -479,10 +520,10 @@ export function useShogiGame(
         setIsFileBusy(false);
       }
     }
-  }, [fileIO, pendingPromotion]);
+  }, [fileIO, isModalOpen]);
 
   const handleOpenFile = useCallback(async () => {
-    if (isFileBusyRef.current || pendingPromotion !== null) {
+    if (isFileBusyRef.current || isModalOpen) {
       return;
     }
     isFileBusyRef.current = true;
@@ -498,6 +539,7 @@ export function useShogiGame(
         setSession(nextSession);
         setSelection(null);
         setPendingPromotion(null);
+        setPendingConfirm(null);
         setFileNotice({
           kind: 'info',
           message: `読み込みました: ${loaded.name}`,
@@ -517,7 +559,7 @@ export function useShogiGame(
         setIsFileBusy(false);
       }
     }
-  }, [fileIO, pendingPromotion]);
+  }, [fileIO, isModalOpen]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -526,7 +568,10 @@ export function useShogiGame(
       }
 
       if (event.key === 'Escape') {
-        if (pendingPromotion !== null) {
+        if (pendingConfirm !== null) {
+          event.preventDefault();
+          handleCancelConfirm();
+        } else if (pendingPromotion !== null) {
           event.preventDefault();
           handleCancelPromotion();
         } else if (selection !== null) {
@@ -543,7 +588,7 @@ export function useShogiGame(
         const key = event.key.toLowerCase();
         if (key === 'n' || key === 'z' || key === 's' || key === 'o') {
           event.preventDefault();
-          if (pendingPromotion !== null || isFileBusyRef.current) {
+          if (isModalOpen || isFileBusyRef.current) {
             return;
           }
           if (key === 'n') {
@@ -564,11 +609,14 @@ export function useShogiGame(
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [
+    handleCancelConfirm,
     handleCancelPromotion,
     handleNewGame,
     handleOpenFile,
     handleSaveKif,
     handleUndo,
+    isModalOpen,
+    pendingConfirm,
     pendingPromotion,
     selection,
   ]);
@@ -577,6 +625,7 @@ export function useShogiGame(
     session,
     selection,
     pendingPromotion,
+    pendingConfirm,
     isGameOver,
     isViewingPast,
     ply,
@@ -595,6 +644,8 @@ export function useShogiGame(
     handleHandPieceClick,
     handlePromotionChoice,
     handleCancelPromotion,
+    handleConfirmAction,
+    handleCancelConfirm,
     handleNewGame,
     handleUndo,
     handleResign,
