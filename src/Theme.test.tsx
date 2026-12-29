@@ -107,11 +107,31 @@ describe('theme service', () => {
     } finally {
       if (originalDescriptor !== undefined) {
         Object.defineProperty(window, 'localStorage', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(window, 'localStorage');
+      }
+    }
+
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      expect(loadStoredTheme()).toBe(DEFAULT_THEME_ID);
+      expect(() => saveStoredTheme('dark')).not.toThrow();
+    } finally {
+      if (originalDescriptor !== undefined) {
+        Object.defineProperty(window, 'localStorage', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(window, 'localStorage');
       }
     }
   });
 
-  it('applyThemeToDocument が data-theme 属性を設定し、null 要素を安全に無視する', () => {
+  it('applyThemeToDocument が既定および指定要素に data-theme 属性を設定し、null 要素を安全に無視する', () => {
+    applyThemeToDocument('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+
     const el = document.createElement('div');
     applyThemeToDocument('green', el);
     expect(el.getAttribute('data-theme')).toBe('green');
@@ -155,12 +175,45 @@ describe('App theme integration', () => {
     }) as HTMLSelectElement;
     expect(selectFallback.value).toBe('kaya');
     expect(document.documentElement.getAttribute('data-theme')).toBe('kaya');
+    cleanup();
+
+    // localStorage アクセス自体が例外を送出する環境でも UI マウントとメモリ上のテーマ切替が機能する
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      'localStorage',
+    );
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new Error('SecurityError');
+      },
+    });
+    try {
+      render(<App />);
+      const selectNoStorage = screen.getByRole('combobox', {
+        name: 'テーマ選択',
+      }) as HTMLSelectElement;
+      expect(selectNoStorage.value).toBe('kaya');
+      expect(document.documentElement.getAttribute('data-theme')).toBe('kaya');
+
+      fireEvent.change(selectNoStorage, { target: { value: 'dark' } });
+      expect(selectNoStorage.value).toBe('dark');
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    } finally {
+      cleanup();
+      if (originalDescriptor !== undefined) {
+        Object.defineProperty(window, 'localStorage', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(window, 'localStorage');
+      }
+    }
   });
 
-  it('4テーマを即時切り替えでき、対局状態・過去手再生・選択状態を維持したまま保存する', () => {
+  it('4テーマを即時切り替えでき、対局状態・盤上/持ち駒選択状態・過去手再生を維持したまま保存する', () => {
     const state = makeState(
       [
         { file: 7, rank: 7, owner: 'sente', type: 'pawn' },
+        { file: 2, rank: 7, owner: 'sente', type: 'pawn' },
         { file: 3, rank: 3, owner: 'gote', type: 'pawn' },
         { file: 5, rank: 9, owner: 'sente', type: 'king' },
         { file: 5, rank: 1, owner: 'gote', type: 'king' },
@@ -169,6 +222,22 @@ describe('App theme integration', () => {
       { gold: 1 },
     );
     const { container } = render(<App initialState={state} />);
+    const select = screen.getByRole('combobox', {
+      name: 'テーマ選択',
+    }) as HTMLSelectElement;
+
+    // 盤上駒（2七歩）選択中でもテーマ切替で選択と移動ガイドが維持される
+    fireEvent.click(getCell(container, '27'));
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+    expect(getCell(container, '26').getAttribute('data-legal-target')).toBe(
+      'true',
+    );
+    fireEvent.change(select, { target: { value: 'green' } });
+    expect(document.documentElement.getAttribute('data-theme')).toBe('green');
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+    expect(getCell(container, '26').getAttribute('data-legal-target')).toBe(
+      'true',
+    );
 
     // 2手進めて持ち駒（金）を選択中にする
     fireEvent.click(getCell(container, '77'));
@@ -183,10 +252,6 @@ describe('App theme integration', () => {
     fireEvent.click(handGoldBtn);
     expect(handGoldBtn.getAttribute('data-selected')).toBe('true');
 
-    const select = screen.getByRole('combobox', {
-      name: 'テーマ選択',
-    }) as HTMLSelectElement;
-
     const sequence: readonly ThemeId[] = ['shiraki', 'dark', 'green', 'kaya'];
     for (const nextTheme of sequence) {
       fireEvent.change(select, { target: { value: nextTheme } });
@@ -198,6 +263,14 @@ describe('App theme integration', () => {
       expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
       expect(handGoldBtn.getAttribute('data-selected')).toBe('true');
     }
+
+    // 未知の値が渡された場合は標準（kaya）へ安全にフォールバックする
+    fireEvent.change(select, { target: { value: 'dark' } });
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    fireEvent.change(select, { target: { value: 'invalid-theme' } });
+    expect(select.value).toBe('kaya');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('kaya');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('kaya');
 
     // 過去手再生中でもテーマ切り替えで再生状態と棋譜履歴が維持される
     const kifuPanel = screen.getByLabelText('棋譜');
@@ -213,14 +286,18 @@ describe('App theme integration', () => {
     expect(within(kifuPanel).getByText('☖３四歩')).toBeTruthy();
   });
 
-  it('確認ダイアログ・成り選択ダイアログ・ファイル I/O 中はテーマ選択が disabled になる', async () => {
+  it('確認ダイアログ・成り選択ダイアログ・ファイル I/O 中はテーマ選択が disabled になり変更イベントも拒否する', async () => {
     let resolveSave: ((value: string | null) => void) | undefined;
+    let resolveOpen: ((value: null) => void) | undefined;
     const fileIO: FileIOAdapter = {
       saveTextFile: () =>
         new Promise<string | null>((resolve) => {
           resolveSave = resolve;
         }),
-      openTextFile: async () => null,
+      openTextFile: () =>
+        new Promise<null>((resolve) => {
+          resolveOpen = resolve;
+        }),
     };
 
     const state = makeState([
@@ -234,10 +311,13 @@ describe('App theme integration', () => {
     }) as HTMLSelectElement;
     expect(select.disabled).toBe(false);
 
-    // 確認ダイアログ（投了）表示中はロックされ、Escape キャンセルで解除
+    // 確認ダイアログ（投了）表示中はロックされ、合成 change イベントでもテーマが変わらず、Escape で解除
     fireEvent.click(screen.getByRole('button', { name: '投了' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(select.disabled).toBe(true);
+    fireEvent.change(select, { target: { value: 'dark' } });
+    expect(select.value).toBe('kaya');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('kaya');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(select.disabled).toBe(false);
 
@@ -256,10 +336,18 @@ describe('App theme integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
     expect(select.disabled).toBe(false);
 
-    // 非同期ファイル I/O 処理中はロックされ、完了後に解除される
+    // 非同期ファイル保存（saveTextFile）処理中はロックされ、完了後に解除される
     fireEvent.click(screen.getByRole('button', { name: '棋譜保存' }));
     expect(select.disabled).toBe(true);
     resolveSave?.('C:\\games\\theme-test.kif');
+    await waitFor(() => {
+      expect(select.disabled).toBe(false);
+    });
+
+    // 非同期ファイル読込（openTextFile）処理中もロックされ、完了後に解除される
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    expect(select.disabled).toBe(true);
+    resolveOpen?.(null);
     await waitFor(() => {
       expect(select.disabled).toBe(false);
     });

@@ -127,6 +127,9 @@ export function App({ initialState, fileIO }: AppProps) {
             value={themeId}
             disabled={isUiLocked}
             onChange={(event) => {
+              if (isUiLocked) {
+                return;
+              }
               handleThemeChange(event.target.value);
             }}
           >

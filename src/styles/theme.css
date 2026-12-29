@@ -344,12 +344,12 @@
   --shogi-guide-capture-bg: rgba(252, 129, 118, 0.22);
   --shogi-guide-capture-ring: rgba(252, 129, 118, 0.85);
   --shogi-focus-ring: #6fb1ff;
-  --shogi-board-focus-ring: #6fb1ff;
+  --shogi-board-focus-ring: #a3d1ff;
 
   /* ステータスバッジ・操作ボタン */
   --shogi-ply-badge-bg: #362d25;
   --shogi-ply-badge-text: #efe6d8;
-  --shogi-check-badge-bg: #d9463e;
+  --shogi-check-badge-bg: #c4352d;
   --shogi-check-badge-text: #fff8f7;
   --shogi-button-bg: #2d2620;
   --shogi-button-hover-bg: #3b322a;
@@ -378,7 +378,7 @@
   --shogi-kifu-row-hover-bg: #3a3129;
   --shogi-kifu-row-active-bg: #e8d5b5;
   --shogi-kifu-row-active-text: #1c1610;
-  --shogi-replay-badge-bg: #3f7ac2;
+  --shogi-replay-badge-bg: #2e68b0;
   --shogi-replay-badge-text: #f5f9ff;
   --shogi-notice-info-bg: #1b2c3f;
   --shogi-notice-info-border: #4a78a8;
@@ -458,14 +458,14 @@
   --shogi-stand-piece-selected-ring: 0 0 0 2px #c26a0a;
 
   /* 盤面インタラクション・ガイド・ハイライト */
-  --shogi-cell-selected-bg: rgba(255, 226, 94, 0.46);
+  --shogi-cell-selected-bg: rgba(255, 224, 88, 0.44);
   --shogi-cell-last-move-bg: rgba(164, 235, 190, 0.3);
   --shogi-cell-hover-bg: rgba(235, 252, 240, 0.18);
   --shogi-guide-dot: rgba(255, 244, 179, 0.9);
   --shogi-guide-capture-bg: rgba(255, 150, 143, 0.24);
   --shogi-guide-capture-ring: rgba(255, 150, 143, 0.92);
   --shogi-focus-ring: #1b5e9e;
-  --shogi-board-focus-ring: #ffe066;
+  --shogi-board-focus-ring: #ffffff;
 
   /* ステータスバッジ・操作ボタン */
   --shogi-ply-badge-bg: #dce8df;

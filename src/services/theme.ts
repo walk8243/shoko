@@ -34,7 +34,7 @@ function resolveDefaultStorage(): ThemeStorageLike | null {
     return null;
   }
   try {
-    return window.localStorage;
+    return window.localStorage ?? null;
   } catch {
     return null;
   }
@@ -75,7 +75,7 @@ export function applyThemeToDocument(
   const target =
     rootElement === undefined
       ? typeof document !== 'undefined'
-        ? document.documentElement
+        ? (document.documentElement ?? null)
         : null
       : rootElement;
   if (target === null) {
