@@ -181,25 +181,62 @@ const HAND_PIECE_LABEL_TO_TYPE: ReadonlyMap<string, HandPieceType> = new Map([
 const ALLOWED_METADATA_KEYS: ReadonlySet<string> = new Set([
   '開始日時',
   '終了日時',
+  '対局日',
+  '日付',
   '棋戦',
+  '大会',
+  'イベント',
   '戦型',
   '場所',
+  '対局場所',
+  'サイト',
   '持ち時間',
+  '先手持ち時間',
+  '後手持ち時間',
+  '上手持ち時間',
+  '下手持ち時間',
+  '制限時間',
+  '考慮時間',
+  '加算時間',
+  'フィッシャー',
   '消費時間',
+  '先手消費時間',
+  '後手消費時間',
+  '上手消費時間',
+  '下手消費時間',
+  '時間',
+  '秒読み',
   '先手',
   '後手',
   '上手',
   '下手',
+  '先手省略名',
+  '後手省略名',
+  '先手段位',
+  '後手段位',
+  '先手レーティング',
+  '後手レーティング',
   '表題',
+  '棋譜番号',
+  '作品番号',
+  '作品名',
+  '作者',
+  '発表誌',
+  '発表年月',
+  '出典',
+  '手数',
+  '完全性',
+  '分類',
+  '受賞',
+  'ヒント',
+  '詰め手数',
+  '結果',
+  '終局理由',
   '記録係',
   '読み上げ',
   '解説',
   '備考',
-  '先手省略名',
-  '後手省略名',
   '対局ID',
-  '時間',
-  '秒読み',
   'バージョン',
 ]);
 
@@ -208,7 +245,7 @@ const STANDARD_INITIAL_POSITION_KEY = serializePositionKey(
 );
 
 const CONSUMPTION_TIME_SUFFIX =
-  /\s*\(\s*\d{1,3}:\d{2}(?:\s*\/\s*\d{1,3}:\d{2}(?::\d{2})?)?\s*\)\s*$/;
+  /\s*\(\s*\d{1,3}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s*\/\s*\d{1,3}:\d{2}(?::\d{2})?(?:\.\d+)?)?\s*\)\s*$/;
 const DROP_MOVE_PATTERN =
   /^([１-９1-9][一二三四五六七八九])(飛|角|金|銀|桂|香|歩)打$/;
 const BOARD_MOVE_PATTERN =
@@ -865,7 +902,8 @@ export function parseKif(kifText: string): GameSession {
     if (
       trimmed.length === 0 ||
       trimmed.startsWith('#') ||
-      trimmed.startsWith('*')
+      trimmed.startsWith('*') ||
+      trimmed.startsWith('&')
     ) {
       continue;
     }

@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { readFile, stat, writeTextFile } from '@tauri-apps/plugin-fs';
 import { createGameSessionFromSfen } from '@/shogi/game';
 import { parseKif } from '@/shogi/kif';
 import type { GameSession } from '@/shogi/types';
@@ -25,10 +25,19 @@ export interface FileIOAdapter {
   openTextFile(): Promise<OpenedTextFile | null>;
 }
 
+/** 読込を許可する `.kif` / `.sfen` ファイルの最大サイズ（1 MB = 1,048,576 bytes） */
+export const MAX_GAME_FILE_SIZE_BYTES = 1024 * 1024;
+
+export interface TauriFileStat {
+  readonly size: number;
+  readonly isDirectory?: boolean | undefined;
+}
+
 export interface TauriFileIODeps {
   readonly open: typeof open;
   readonly save: typeof save;
-  readonly readTextFile: typeof readTextFile;
+  readonly stat: (path: string | URL) => Promise<TauriFileStat>;
+  readonly readFile: (path: string | URL) => Promise<Uint8Array>;
   readonly writeTextFile: typeof writeTextFile;
 }
 
@@ -54,8 +63,96 @@ export function extractFileName(filePath: string): string {
   return last !== undefined && last.length > 0 ? last : filePath;
 }
 
+export function resolveGameFileFormat(fileName: string): GameFileFormat {
+  const dotIndex = fileName.lastIndexOf('.');
+  const extension = dotIndex >= 0 ? fileName.slice(dotIndex).toLowerCase() : '';
+  if (extension === '.kif') {
+    return 'kif';
+  }
+  if (extension === '.sfen') {
+    return 'sfen';
+  }
+  throw new Error(
+    `未対応のファイル形式です（${fileName}）。.kif または .sfen ファイルを選択してください。`,
+  );
+}
+
+export function assertValidGameFileSize(
+  byteLength: number,
+  fileName: string,
+): void {
+  if (!Number.isFinite(byteLength) || byteLength < 0) {
+    throw new Error(`ファイルサイズが不正です（${fileName}）。`);
+  }
+  if (byteLength > MAX_GAME_FILE_SIZE_BYTES) {
+    throw new Error(
+      `ファイルサイズが上限（1 MB）を超えています（${fileName}）。`,
+    );
+  }
+}
+
+/**
+ * 生バイト列をサイズ・バイナリ・BOM チェックの上で文字列へデコードする。
+ * `.kif` は UTF-8 優先 → Shift_JIS（Windows-31J / CP932 包含）フォールバック、
+ * `.sfen` は UTF-8 のみを厳密に受理する。
+ */
+export function decodeGameFileBytes(
+  bytes: Uint8Array,
+  format: GameFileFormat,
+  fileName: string,
+): string {
+  assertValidGameFileSize(bytes.byteLength, fileName);
+
+  // UTF-16 ASCII 文字は NUL バイトを含むため、NUL チェックより先に UTF-16 BOM を判定する
+  if (
+    (bytes[0] === 0xff && bytes[1] === 0xfe) ||
+    (bytes[0] === 0xfe && bytes[1] === 0xff)
+  ) {
+    throw new Error(
+      `未対応の文字エンコーディング（UTF-16）です（${fileName}）。UTF-8 または Shift_JIS 形式のファイルを選択してください。`,
+    );
+  }
+
+  if (bytes.includes(0x00)) {
+    throw new Error(
+      `バイナリファイルまたは不正なデータが含まれています（${fileName}）。`,
+    );
+  }
+
+  const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+  // UTF-8 BOM が明示されている場合は破損時でも Shift_JIS へフォールバックしない
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    try {
+      return utf8Decoder.decode(bytes);
+    } catch {
+      throw new Error(
+        `ファイルの文字コードを認識できませんでした（${fileName}）。UTF-8 エンコードが不正です。`,
+      );
+    }
+  }
+
+  try {
+    return utf8Decoder.decode(bytes);
+  } catch {
+    if (format === 'sfen') {
+      throw new Error(
+        `SFEN ファイルの文字コードを認識できませんでした（${fileName}）。UTF-8 形式のファイルを選択してください。`,
+      );
+    }
+  }
+
+  try {
+    return new TextDecoder('shift_jis', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(
+      `KIF ファイルの文字コードを認識できませんでした（${fileName}）。UTF-8 または Shift_JIS 形式のファイルを選択してください。`,
+    );
+  }
+}
+
 export function createTauriFileIOAdapter(
-  deps: TauriFileIODeps = { open, save, readTextFile, writeTextFile },
+  deps: TauriFileIODeps = { open, save, stat, readFile, writeTextFile },
 ): FileIOAdapter {
   return {
     async saveTextFile(request) {
@@ -84,9 +181,19 @@ export function createTauriFileIOAdapter(
       ) {
         return null;
       }
-      const content = await deps.readTextFile(selectedPath);
+      const name = extractFileName(selectedPath);
+      const format = resolveGameFileFormat(name);
+      const info = await deps.stat(selectedPath);
+      if (info.isDirectory === true) {
+        throw new Error(
+          `ディレクトリは読み込めません（${name}）。ファイルを選択してください。`,
+        );
+      }
+      assertValidGameFileSize(info.size, name);
+      const bytes = await deps.readFile(selectedPath);
+      const content = decodeGameFileBytes(bytes, format, name);
       return {
-        name: extractFileName(selectedPath),
+        name,
         content,
       };
     },
@@ -150,10 +257,21 @@ export function createBrowserFileIOAdapter(): FileIOAdapter {
             resolve(null);
             return;
           }
-          file.text().then(
-            (content) => resolve({ name: file.name, content }),
-            (error) => reject(error),
-          );
+          void (async () => {
+            try {
+              const format = resolveGameFileFormat(file.name);
+              assertValidGameFileSize(file.size, file.name);
+              const buffer = await file.arrayBuffer();
+              const content = decodeGameFileBytes(
+                new Uint8Array(buffer),
+                format,
+                file.name,
+              );
+              resolve({ name: file.name, content });
+            } catch (error) {
+              reject(error);
+            }
+          })();
         };
 
         input.addEventListener('change', onChange);
@@ -189,16 +307,17 @@ export const defaultFileIOAdapter: FileIOAdapter = {
 
 /** 拡張子に応じて `.kif` または `.sfen` テキストを解析し `GameSession` を返す */
 export function parseLoadedGameFile(file: OpenedTextFile): GameSession {
-  const dotIndex = file.name.lastIndexOf('.');
-  const extension =
-    dotIndex >= 0 ? file.name.slice(dotIndex).toLowerCase() : '';
-  if (extension === '.kif') {
+  const format = resolveGameFileFormat(file.name);
+  // Shift_JIS 1 MB 以下の正常ファイルが UTF-8 再エンコードで 1 MB 超になり誤拒否されないよう、
+  // UTF-16 コード単位長（<= 1 MB の UTF-8/Shift_JIS は必ず <= 1,048,576）で多層防御を行う
+  assertValidGameFileSize(file.content.length, file.name);
+  if (file.content.includes('\0')) {
+    throw new Error(
+      `バイナリファイルまたは不正なデータが含まれています（${file.name}）。`,
+    );
+  }
+  if (format === 'kif') {
     return parseKif(file.content);
   }
-  if (extension === '.sfen') {
-    return createGameSessionFromSfen(file.content);
-  }
-  throw new Error(
-    `未対応のファイル形式です（${file.name}）。.kif または .sfen ファイルを選択してください。`,
-  );
+  return createGameSessionFromSfen(file.content);
 }
