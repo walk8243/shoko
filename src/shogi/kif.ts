@@ -817,7 +817,7 @@ const KNOWN_TERMINAL_WORDS: ReadonlySet<string> = new Set([
   '反則負け',
 ]);
 
-/** UTF-8 KIF 形式文字列を解析・全手順検証し `GameSession` を復元する */
+/** KIF 形式文字列を解析・全手順検証し `GameSession` を復元する */
 export function parseKif(kifText: string): GameSession {
   const normalized = kifText
     .replace(/^\uFEFF/, '')
@@ -842,6 +842,7 @@ export function parseKif(kifText: string): GameSession {
   let bodRowCount = 0;
   let bodBorderCount = 0;
   let bodTurn: Player | null = null;
+  let headerTurn: Player | null = null;
 
   let session: GameSession | null = null;
   let expectedPly = 1;
@@ -850,6 +851,12 @@ export function parseKif(kifText: string): GameSession {
   let summarySeen = false;
 
   const buildInitialSession = (): GameSession => {
+    if (headerTurn !== null && bodTurn !== null && headerTurn !== bodTurn) {
+      throw new Error(
+        'Invalid KIF: conflicting turn indicators ("手番" header and BOD turn).',
+      );
+    }
+
     const anyBodMarker =
       hasBod ||
       hasBodFileHeader ||
@@ -878,7 +885,7 @@ export function parseKif(kifText: string): GameSession {
       return createGameSession({
         board,
         hands: { sente: senteHand, gote: goteHand },
-        turn: bodTurn ?? 'sente',
+        turn: bodTurn ?? headerTurn ?? 'sente',
       });
     }
 
@@ -889,7 +896,12 @@ export function parseKif(kifText: string): GameSession {
     }
 
     if (hasHandicapHirate) {
-      return createGameSession();
+      const initial = createInitialGameState();
+      return createGameSession(
+        headerTurn !== null && headerTurn !== initial.turn
+          ? { ...initial, turn: headerTurn }
+          : initial,
+      );
     }
 
     throw new Error(
@@ -998,6 +1010,21 @@ export function parseKif(kifText: string): GameSession {
             continue;
           }
           throw new Error(`Unsupported KIF handicap: "${value}".`);
+        }
+
+        if (key === '手番') {
+          if (headerTurn !== null) {
+            throw new Error('Invalid KIF: duplicate "手番" header.');
+          }
+          if (value === '先手' || value === '先手番') {
+            headerTurn = 'sente';
+            continue;
+          }
+          if (value === '後手' || value === '後手番') {
+            headerTurn = 'gote';
+            continue;
+          }
+          throw new Error(`Unsupported KIF turn: "${value}".`);
         }
 
         if (key === '後手の持駒') {

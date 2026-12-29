@@ -233,14 +233,14 @@ describe('fileIO: decodeGameFileBytes', () => {
       ),
     ).toThrowError(/バイナリ/);
 
-    // UTF-16 LE / BE BOM
+    // UTF-16 LE / BE BOM（KIF・SFEN それぞれの案内文言も検証）
     expect(() =>
       decodeGameFileBytes(
         Uint8Array.from([0xff, 0xfe, 0x61, 0x00]),
         'kif',
         'utf16le.kif',
       ),
-    ).toThrowError(/UTF-16/);
+    ).toThrowError(/UTF-16.*UTF-8 または Shift_JIS/);
     expect(() =>
       decodeGameFileBytes(
         Uint8Array.from([0xfe, 0xff, 0x00, 0x61]),
@@ -248,11 +248,18 @@ describe('fileIO: decodeGameFileBytes', () => {
         'utf16be.kif',
       ),
     ).toThrowError(/UTF-16/);
-
-    // UTF-8 BOM 付きで不正バイト列（Shift_JIS へフォールバックせず拒否）
     expect(() =>
       decodeGameFileBytes(
-        Uint8Array.from([0xef, 0xbb, 0xbf, 0xff, 0xfe]),
+        Uint8Array.from([0xff, 0xfe, 0x61, 0x00]),
+        'sfen',
+        'utf16le.sfen',
+      ),
+    ).toThrowError(/UTF-16.*UTF-8 形式/);
+
+    // UTF-8 BOM 付きで不正バイト列（後続が有効な Shift_JIS バイト列でもフォールバックせず拒否）
+    expect(() =>
+      decodeGameFileBytes(
+        Uint8Array.from([0xef, 0xbb, 0xbf, 0x82, 0xa0]),
         'kif',
         'bad-bom.kif',
       ),
@@ -490,6 +497,28 @@ describe('fileIO: createBrowserFileIOAdapter', () => {
       expect(selectedSjis).toEqual({ name: 'legacy.kif', content: sjisKif });
     } finally {
       inputSjisSpy.mockRestore();
+    }
+
+    // openTextFile: 未対応拡張子は arrayBuffer() を呼ばずに拒否される
+    const unsupportedArrayBufferSpy = vi.fn<File['arrayBuffer']>();
+    const inputUnsupportedSpy = vi
+      .spyOn(HTMLInputElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLInputElement) {
+        const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+        file.arrayBuffer = unsupportedArrayBufferSpy;
+        Object.defineProperty(this, 'files', {
+          value: [file],
+          configurable: true,
+        });
+        this.dispatchEvent(new Event('change'));
+      });
+    try {
+      await expect(adapter.openTextFile()).rejects.toThrow(
+        /未対応のファイル形式/,
+      );
+      expect(unsupportedArrayBufferSpy).not.toHaveBeenCalled();
+    } finally {
+      inputUnsupportedSpy.mockRestore();
     }
 
     // openTextFile: 上限超過ファイルは arrayBuffer() を呼ばずに拒否される

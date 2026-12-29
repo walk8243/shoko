@@ -108,8 +108,10 @@ export function decodeGameFileBytes(
     (bytes[0] === 0xff && bytes[1] === 0xfe) ||
     (bytes[0] === 0xfe && bytes[1] === 0xff)
   ) {
+    const supportedEncodings =
+      format === 'sfen' ? 'UTF-8' : 'UTF-8 または Shift_JIS';
     throw new Error(
-      `未対応の文字エンコーディング（UTF-16）です（${fileName}）。UTF-8 または Shift_JIS 形式のファイルを選択してください。`,
+      `未対応の文字エンコーディング（UTF-16）です（${fileName}）。${supportedEncodings} 形式のファイルを選択してください。`,
     );
   }
 
