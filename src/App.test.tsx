@@ -1665,9 +1665,47 @@ describe('App: キーボード矢印キー操作・フォーカス移動', () =>
 
     const { container } = render(<App fileIO={fileIO} />);
 
-    // 7七歩を指してアクティブマスを 7六 へ移動
+    // 0手目で盤面マス（7七）にフォーカスがある状態から Ctrl+N を押下すると、tabIndex=0 と DOM フォーカスの双方が 5五 にリセットされる
     const cell55 = getCell(container, '55');
     cell55.focus();
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('ArrowDown');
+    expect(document.activeElement).toBe(getCell(container, '77'));
+    expect(getCell(container, '77').tabIndex).toBe(0);
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    expect(getCell(container, '55').tabIndex).toBe(0);
+    expect(document.activeElement).toBe(getCell(container, '55'));
+
+    // 7七歩を指してアクティブマスを 7六 へ移動
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('Enter');
+    pressKeyOnFocused('ArrowUp');
+    pressKeyOnFocused('Enter');
+    expect(getCell(container, '76').tabIndex).toBe(0);
+    expect(document.activeElement).toBe(getCell(container, '76'));
+
+    // 盤面マスにフォーカスがある状態からの Ctrl+N → Esc キャンセルでは 7六 へフォーカス復帰し、Ctrl+N → 確定では旧マス復帰に上書きされず 5五 にリセットされる
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(getCell(container, '76').tabIndex).toBe(0);
+    expect(document.activeElement).toBe(getCell(container, '76'));
+
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '新規対局を開始',
+      }),
+    );
+    expect(getCell(container, '55').tabIndex).toBe(0);
+
+    // 再度 1手進めてヘッダー「新規対局」ボタン経由のキャンセル・確定も検証
+    getCell(container, '55').focus();
     pressKeyOnFocused('ArrowLeft');
     pressKeyOnFocused('ArrowLeft');
     pressKeyOnFocused('ArrowDown');

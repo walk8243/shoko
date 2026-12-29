@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_ACTIVE_BOARD_POSITION,
   getAdjacentBoardPosition,
@@ -51,6 +51,24 @@ export function ShogiBoard({
     useState<BoardPosition>(DEFAULT_ACTIVE_BOARD_POSITION);
   const resolvedActivePosition = activePosition ?? internalActivePosition;
   const gridRef = useRef<HTMLDivElement | null>(null);
+
+  // 盤面内にフォーカスがある状態で外部から activePosition が変更・リセットされた場合（0手目の Ctrl+N 等）、DOM フォーカスも追従させる
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+    const gridEl = gridRef.current;
+    if (gridEl === null || !gridEl.contains(document.activeElement)) {
+      return;
+    }
+    const activeCoord = `${resolvedActivePosition.file}${resolvedActivePosition.rank}`;
+    const activeCell = gridEl.querySelector<HTMLButtonElement>(
+      `[data-coord="${activeCoord}"]`,
+    );
+    if (activeCell !== null && document.activeElement !== activeCell) {
+      activeCell.focus();
+    }
+  }, [disabled, resolvedActivePosition]);
 
   const updateActivePosition = (next: BoardPosition) => {
     if (activePosition === undefined) {

@@ -376,6 +376,20 @@ describe('ShogiBoard / App', () => {
     expect(edgeEvent.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(cell19);
 
+    // 盤面内にフォーカスがある状態で制御プロップ activePosition が外部からリセットされた場合、DOM フォーカスも追従する
+    rerender(
+      <ShogiBoard board={board} activePosition={{ file: 1, rank: 9 }} />,
+    );
+    act(() => {
+      cell19.focus();
+    });
+    expect(document.activeElement).toBe(cell19);
+    rerender(
+      <ShogiBoard board={board} activePosition={{ file: 5, rank: 5 }} />,
+    );
+    expect(document.activeElement).toBe(cell55);
+    expect(cell55.tabIndex).toBe(0);
+
     // disabled 時は全81マスが disabled かつ tabIndex=-1
     rerender(<ShogiBoard board={board} disabled />);
     expect(
