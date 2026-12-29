@@ -1,3 +1,4 @@
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { KifuPanel } from '@/components/KifuPanel';
 import { PieceStand } from '@/components/PieceStand';
 import { PromotionDialog } from '@/components/PromotionDialog';
@@ -38,6 +39,7 @@ export function App({ initialState, fileIO }: AppProps) {
     session,
     selection,
     pendingPromotion,
+    pendingConfirm,
     isGameOver,
     isViewingPast,
     ply,
@@ -56,6 +58,8 @@ export function App({ initialState, fileIO }: AppProps) {
     handleHandPieceClick,
     handlePromotionChoice,
     handleCancelPromotion,
+    handleConfirmAction,
+    handleCancelConfirm,
     handleNewGame,
     handleUndo,
     handleResign,
@@ -73,7 +77,8 @@ export function App({ initialState, fileIO }: AppProps) {
   const currentTurn = PLAYER_LABELS[session.state.turn];
   const resultMessage = formatGameResult(session.status);
   const isPromotionOpen = pendingPromotion !== null;
-  const isUiLocked = isPromotionOpen || isFileBusy;
+  const isConfirmOpen = pendingConfirm !== null;
+  const isUiLocked = isPromotionOpen || isConfirmOpen || isFileBusy;
   const isBoardLocked = isGameOver || isUiLocked;
   const selectedBoardPosition =
     selection?.kind === 'board' ? selection.position : null;
@@ -251,6 +256,27 @@ export function App({ initialState, fileIO }: AppProps) {
           onPromote={() => handlePromotionChoice(true)}
           onKeep={() => handlePromotionChoice(false)}
           onCancel={handleCancelPromotion}
+        />
+      ) : null}
+
+      {pendingConfirm !== null ? (
+        <ConfirmDialog
+          title={
+            pendingConfirm === 'newGame'
+              ? '新規対局を開始しますか？'
+              : '投了しますか？'
+          }
+          description={
+            pendingConfirm === 'newGame'
+              ? '現在の対局の進行状況と棋譜はリセットされます。'
+              : `現在の手番（${currentTurn.mark} ${currentTurn.name}）の負けとして対局を終了します。`
+          }
+          confirmLabel={
+            pendingConfirm === 'newGame' ? '新規対局を開始' : '投了する'
+          }
+          variant={pendingConfirm === 'resign' ? 'danger' : 'default'}
+          onConfirm={handleConfirmAction}
+          onCancel={handleCancelConfirm}
         />
       ) : null}
     </div>
