@@ -1,9 +1,21 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
-import { createEmptyHandCounts } from '@/shogi/initialPosition';
+import { getAdjacentBoardPosition } from '@/shogi/board';
+import {
+  createEmptyHandCounts,
+  createInitialGameState,
+} from '@/shogi/initialPosition';
 import type { BasePieceType, PromotablePieceType } from '@/shogi/types';
 import { PieceStand } from './PieceStand';
+import { ShogiBoard } from './ShogiBoard';
 import { ShogiPiece } from './ShogiPiece';
 
 afterEach(() => {
@@ -233,5 +245,158 @@ describe('ShogiBoard / App', () => {
         .querySelector('[data-piece-type="rook"]')
         ?.getAttribute('data-orientation'),
     ).toBe('up');
+  });
+
+  it('getAdjacentBoardPosition が通常・反転の両視点で見た目方向を返し、盤端でクランプする', () => {
+    // 先手視点（未反転）: ↑ rank-1, ↓ rank+1, ← file+1, → file-1
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowUp', false),
+    ).toEqual({ file: 5, rank: 4 });
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowDown', false),
+    ).toEqual({ file: 5, rank: 6 });
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowLeft', false),
+    ).toEqual({ file: 6, rank: 5 });
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowRight', false),
+    ).toEqual({ file: 4, rank: 5 });
+
+    // 後手視点（反転）: ↑ rank+1, ↓ rank-1, ← file-1, → file+1
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowUp', true),
+    ).toEqual({ file: 5, rank: 6 });
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowDown', true),
+    ).toEqual({ file: 5, rank: 4 });
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowLeft', true),
+    ).toEqual({ file: 4, rank: 5 });
+    expect(
+      getAdjacentBoardPosition({ file: 5, rank: 5 }, 'ArrowRight', true),
+    ).toEqual({ file: 6, rank: 5 });
+
+    // 盤端クランプ（ループしない）
+    expect(
+      getAdjacentBoardPosition({ file: 9, rank: 1 }, 'ArrowUp', false),
+    ).toEqual({ file: 9, rank: 1 });
+    expect(
+      getAdjacentBoardPosition({ file: 9, rank: 1 }, 'ArrowLeft', false),
+    ).toEqual({ file: 9, rank: 1 });
+    expect(
+      getAdjacentBoardPosition({ file: 1, rank: 9 }, 'ArrowDown', false),
+    ).toEqual({ file: 1, rank: 9 });
+    expect(
+      getAdjacentBoardPosition({ file: 1, rank: 9 }, 'ArrowRight', false),
+    ).toEqual({ file: 1, rank: 9 });
+
+    expect(
+      getAdjacentBoardPosition({ file: 1, rank: 9 }, 'ArrowUp', true),
+    ).toEqual({ file: 1, rank: 9 });
+    expect(
+      getAdjacentBoardPosition({ file: 1, rank: 9 }, 'ArrowLeft', true),
+    ).toEqual({ file: 1, rank: 9 });
+    expect(
+      getAdjacentBoardPosition({ file: 9, rank: 1 }, 'ArrowDown', true),
+    ).toEqual({ file: 9, rank: 1 });
+    expect(
+      getAdjacentBoardPosition({ file: 9, rank: 1 }, 'ArrowRight', true),
+    ).toEqual({ file: 9, rank: 1 });
+  });
+
+  it('ShogiBoard が Roving tabindex と矢印キー移動（端クランプ・修飾キー無視・disabled 時全 -1）を満たす', () => {
+    const board = createInitialGameState().board;
+    const { container, rerender } = render(<ShogiBoard board={board} />);
+
+    // 初期状態は 5五 のみ tabIndex=0
+    expect(
+      container.querySelectorAll('.shogi-board__cell[tabindex="0"]'),
+    ).toHaveLength(1);
+    expect(
+      container.querySelectorAll('.shogi-board__cell[tabindex="-1"]'),
+    ).toHaveLength(80);
+    const cell55 = container.querySelector(
+      '[data-coord="55"]',
+    ) as HTMLButtonElement;
+    expect(cell55.tabIndex).toBe(0);
+    expect(cell55.getAttribute('data-active-cell')).toBe('true');
+
+    // 修飾キー付き矢印キーは無視され preventDefault もしない
+    cell55.focus();
+    const ctrlArrow = new KeyboardEvent('keydown', {
+      key: 'ArrowUp',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    cell55.dispatchEvent(ctrlArrow);
+    expect(ctrlArrow.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(cell55);
+
+    // 矢印キー移動で activeElement と tabIndex=0 が追従する
+    const arrowUp = new KeyboardEvent('keydown', {
+      key: 'ArrowUp',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      cell55.dispatchEvent(arrowUp);
+    });
+    expect(arrowUp.defaultPrevented).toBe(true);
+    const cell54 = container.querySelector(
+      '[data-coord="54"]',
+    ) as HTMLButtonElement;
+    expect(document.activeElement).toBe(cell54);
+    expect(
+      container.querySelectorAll('.shogi-board__cell[tabindex="0"]'),
+    ).toHaveLength(1);
+    expect(cell54.tabIndex).toBe(0);
+
+    // 反転時は見た目方向（ArrowUp -> rank+1）へ移動
+    rerender(<ShogiBoard board={board} isFlipped />);
+    expect(cell54.tabIndex).toBe(0);
+    fireEvent.keyDown(cell54, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(cell55);
+
+    // 盤端（1九）で外側矢印キーを押下しても preventDefault しつつその場に留まる
+    const cell19 = container.querySelector(
+      '[data-coord="19"]',
+    ) as HTMLButtonElement;
+    act(() => {
+      cell19.focus();
+    });
+    const edgeEvent = new KeyboardEvent('keydown', {
+      key: 'ArrowLeft',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      cell19.dispatchEvent(edgeEvent);
+    });
+    expect(edgeEvent.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(cell19);
+
+    // 盤面内にフォーカスがある状態で制御プロップ activePosition が外部からリセットされた場合、DOM フォーカスも追従する
+    rerender(
+      <ShogiBoard board={board} activePosition={{ file: 1, rank: 9 }} />,
+    );
+    act(() => {
+      cell19.focus();
+    });
+    expect(document.activeElement).toBe(cell19);
+    rerender(
+      <ShogiBoard board={board} activePosition={{ file: 5, rank: 5 }} />,
+    );
+    expect(document.activeElement).toBe(cell55);
+    expect(cell55.tabIndex).toBe(0);
+
+    // disabled 時は全81マスが disabled かつ tabIndex=-1
+    rerender(<ShogiBoard board={board} disabled />);
+    expect(
+      container.querySelectorAll('.shogi-board__cell[tabindex="0"]'),
+    ).toHaveLength(0);
+    expect(
+      container.querySelectorAll('.shogi-board__cell[tabindex="-1"]'),
+    ).toHaveLength(81);
   });
 });

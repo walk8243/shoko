@@ -36,6 +36,52 @@ export function positionsEqual(a: BoardPosition, b: BoardPosition): boolean {
   return a.file === b.file && a.rank === b.rank;
 }
 
+export type ArrowDirection =
+  'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+
+export const DEFAULT_ACTIVE_BOARD_POSITION: BoardPosition = {
+  file: 5,
+  rank: 5,
+};
+
+export function isArrowDirection(key: string): key is ArrowDirection {
+  return (
+    key === 'ArrowUp' ||
+    key === 'ArrowDown' ||
+    key === 'ArrowLeft' ||
+    key === 'ArrowRight'
+  );
+}
+
+/**
+ * 画面上の見た目方向（矢印キー）と盤面反転状態から隣接マス座標を返す。
+ * 盤端の外側へ出ようとした場合はループせず現在の座標をそのまま返す（クランプ）。
+ */
+export function getAdjacentBoardPosition(
+  position: BoardPosition,
+  direction: ArrowDirection,
+  isFlipped = false,
+): BoardPosition {
+  const sign = isFlipped ? -1 : 1;
+  let dFile = 0;
+  let dRank = 0;
+  switch (direction) {
+    case 'ArrowUp':
+      dRank = -1 * sign;
+      break;
+    case 'ArrowDown':
+      dRank = 1 * sign;
+      break;
+    case 'ArrowLeft':
+      dFile = 1 * sign;
+      break;
+    case 'ArrowRight':
+      dFile = -1 * sign;
+      break;
+  }
+  return offsetPosition(position, dFile, dRank) ?? position;
+}
+
 /** 盤面の指定座標を差し替えた新しい Board を返す（入力は変更しない） */
 export function setPieceAt(
   board: Board,

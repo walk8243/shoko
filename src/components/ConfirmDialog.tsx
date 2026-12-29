@@ -6,6 +6,7 @@ export interface ConfirmDialogProps {
   readonly description: string;
   readonly confirmLabel: string;
   readonly variant?: 'default' | 'danger' | undefined;
+  readonly restoreFocusOnConfirm?: boolean | undefined;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
@@ -26,6 +27,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   variant = 'default',
+  restoreFocusOnConfirm = true,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -33,6 +35,7 @@ export function ConfirmDialog({
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const confirmedRef = useRef(false);
   // DOM の disabled 反映で activeElement が外れる前の初回レンダー時点で元のフォーカス要素を捕捉する
   const previousFocusRef = useRef<HTMLElement | null>(
     typeof document !== 'undefined' &&
@@ -84,6 +87,9 @@ export function ConfirmDialog({
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      if (confirmedRef.current && !restoreFocusOnConfirm) {
+        return;
+      }
       if (
         previousFocus !== null &&
         previousFocus !== document.body &&
@@ -93,7 +99,7 @@ export function ConfirmDialog({
         previousFocus.focus();
       }
     };
-  }, []);
+  }, [restoreFocusOnConfirm]);
 
   return (
     <div className="confirm-dialog__backdrop">
@@ -125,7 +131,10 @@ export function ConfirmDialog({
             className={`app-button confirm-dialog__button${
               variant === 'danger' ? ' app-button--danger' : ''
             }`}
-            onClick={onConfirm}
+            onClick={() => {
+              confirmedRef.current = true;
+              onConfirm();
+            }}
           >
             {confirmLabel}
           </button>

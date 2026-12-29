@@ -1,3 +1,10 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_ACTIVE_BOARD_POSITION,
+  getAdjacentBoardPosition,
+  isArrowDirection,
+  positionsEqual,
+} from '@/shogi/board';
 import {
   BOARD_FILES,
   BOARD_RANKS,
@@ -16,6 +23,10 @@ import './ShogiBoard.css';
 export interface ShogiBoardProps {
   readonly board: Board;
   readonly isFlipped?: boolean | undefined;
+  readonly activePosition?: BoardPosition | undefined;
+  readonly onActivePositionChange?:
+    | ((position: BoardPosition) => void)
+    | undefined;
   readonly selectedPosition?: BoardPosition | null | undefined;
   readonly legalTargetCoords?: ReadonlySet<string> | undefined;
   readonly captureTargetCoords?: ReadonlySet<string> | undefined;
@@ -27,6 +38,8 @@ export interface ShogiBoardProps {
 export function ShogiBoard({
   board,
   isFlipped = false,
+  activePosition,
+  onActivePositionChange,
   selectedPosition = null,
   legalTargetCoords,
   captureTargetCoords,
@@ -34,6 +47,38 @@ export function ShogiBoard({
   disabled = false,
   onCellClick,
 }: ShogiBoardProps) {
+  const [internalActivePosition, setInternalActivePosition] =
+    useState<BoardPosition>(DEFAULT_ACTIVE_BOARD_POSITION);
+  const resolvedActivePosition = activePosition ?? internalActivePosition;
+  const gridRef = useRef<HTMLDivElement | null>(null);
+
+  // 盤面内にフォーカスがある状態で外部から activePosition が変更・リセットされた場合（0手目の Ctrl+N 等）、DOM フォーカスも追従させる
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+    const gridEl = gridRef.current;
+    if (gridEl === null || !gridEl.contains(document.activeElement)) {
+      return;
+    }
+    const activeCoord = `${resolvedActivePosition.file}${resolvedActivePosition.rank}`;
+    const activeCell = gridEl.querySelector<HTMLButtonElement>(
+      `[data-coord="${activeCoord}"]`,
+    );
+    if (activeCell !== null && document.activeElement !== activeCell) {
+      activeCell.focus();
+    }
+  }, [disabled, resolvedActivePosition]);
+
+  const updateActivePosition = (next: BoardPosition) => {
+    if (activePosition === undefined) {
+      setInternalActivePosition((prev) =>
+        positionsEqual(prev, next) ? prev : next,
+      );
+    }
+    onActivePositionChange?.(next);
+  };
+
   const files = isFlipped ? FLIPPED_BOARD_FILES : BOARD_FILES;
   const ranks = isFlipped ? FLIPPED_BOARD_RANKS : BOARD_RANKS;
   const frameClassNames = [
@@ -58,11 +103,16 @@ export function ShogiBoard({
       </div>
 
       <div className="shogi-board__body">
-        <div className="shogi-board__grid">
-          {ranks.map((rank) =>
+        <div ref={gridRef} className="shogi-board__grid">
+          {ranks.flatMap((rank) =>
             files.map((file) => {
-              const piece = getPieceAt(board, { file, rank });
+              const cellPos: BoardPosition = { file, rank };
+              const piece = getPieceAt(board, cellPos);
               const coord = `${file}${rank}`;
+              const isActiveCell = positionsEqual(
+                resolvedActivePosition,
+                cellPos,
+              );
               const isSelected =
                 selectedPosition !== null &&
                 selectedPosition.file === file &&
@@ -94,14 +144,49 @@ export function ShogiBoard({
                   data-file={file}
                   data-rank={rank}
                   data-coord={coord}
+                  data-active-cell={isActiveCell ? 'true' : 'false'}
                   data-selected={isSelected ? 'true' : 'false'}
                   data-legal-target={isLegalTarget ? 'true' : 'false'}
                   data-capture-target={isCaptureTarget ? 'true' : 'false'}
                   data-last-move={isLastMove ? 'true' : 'false'}
                   aria-label={label}
                   aria-pressed={isSelected}
+                  tabIndex={!disabled && isActiveCell ? 0 : -1}
                   disabled={disabled}
-                  onClick={() => onCellClick?.({ file, rank })}
+                  onFocus={() => {
+                    if (!disabled && !isActiveCell) {
+                      updateActivePosition(cellPos);
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      disabled ||
+                      event.ctrlKey ||
+                      event.metaKey ||
+                      event.altKey ||
+                      !isArrowDirection(event.key)
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    const next = getAdjacentBoardPosition(
+                      cellPos,
+                      event.key,
+                      isFlipped,
+                    );
+                    if (!positionsEqual(next, cellPos)) {
+                      updateActivePosition(next);
+                      gridRef.current
+                        ?.querySelector<HTMLButtonElement>(
+                          `[data-coord="${next.file}${next.rank}"]`,
+                        )
+                        ?.focus();
+                    }
+                  }}
+                  onClick={() => {
+                    updateActivePosition(cellPos);
+                    onCellClick?.(cellPos);
+                  }}
                 >
                   {piece !== null ? (
                     <ShogiPiece
