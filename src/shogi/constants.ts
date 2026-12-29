@@ -8,11 +8,39 @@ import type {
   PromotablePieceType,
 } from './types';
 
-/** 盤面上辺の筋表記（左から右: 9筋 → 1筋） */
+/** 盤面上辺の筋表記（先手視点・左から右: 9筋 → 1筋） */
 export const BOARD_FILES: readonly BoardFile[] = [9, 8, 7, 6, 5, 4, 3, 2, 1];
 
-/** 盤面右辺の段表記（上から下: 一段 → 九段） */
+/** 盤面上辺の筋表記（後手視点・左から右: 1筋 → 9筋） */
+export const FLIPPED_BOARD_FILES: readonly BoardFile[] = [
+  1, 2, 3, 4, 5, 6, 7, 8, 9,
+];
+
+/** 盤面右辺の段表記（先手視点・上から下: 一段 → 九段） */
 export const BOARD_RANKS: readonly BoardRank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/** 盤面右辺の段表記（後手視点・上から下: 九段 → 一段） */
+export const FLIPPED_BOARD_RANKS: readonly BoardRank[] = [
+  9, 8, 7, 6, 5, 4, 3, 2, 1,
+];
+
+export type PieceSizeRank = 'xl' | 'lg' | 'md' | 'sm' | 'xs';
+
+/** 実物の将棋駒に準じた5段階の駒種別サイズランク（成駒は元駒のランクを維持） */
+export const PIECE_SIZE_RANK: Readonly<Record<BasePieceType, PieceSizeRank>> = {
+  king: 'xl',
+  rook: 'lg',
+  bishop: 'lg',
+  gold: 'md',
+  silver: 'md',
+  knight: 'sm',
+  lance: 'sm',
+  pawn: 'xs',
+};
+
+export function getPieceSizeRank(type: BasePieceType): PieceSizeRank {
+  return PIECE_SIZE_RANK[type];
+}
 
 export const RANK_KANJI: Readonly<Record<BoardRank, string>> = {
   1: '一',

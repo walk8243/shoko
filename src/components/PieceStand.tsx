@@ -10,6 +10,7 @@ import './PieceStand.css';
 export interface PieceStandProps {
   readonly owner: Player;
   readonly hand: HandCounts;
+  readonly isFlipped?: boolean | undefined;
   readonly isActiveTurn?: boolean | undefined;
   readonly selectedPieceType?: HandPieceType | null | undefined;
   readonly interactive?: boolean | undefined;
@@ -19,12 +20,16 @@ export interface PieceStandProps {
 export function PieceStand({
   owner,
   hand,
+  isFlipped = false,
   isActiveTurn = false,
   selectedPieceType = null,
   interactive = false,
   onPieceSelect,
 }: PieceStandProps) {
   const { mark, name } = PLAYER_LABELS[owner];
+  const position = (isFlipped ? owner === 'sente' : owner === 'gote')
+    ? 'top'
+    : 'bottom';
   const entries = HAND_PIECE_ORDER.map((type) => ({
     type,
     count: hand[type],
@@ -33,6 +38,7 @@ export function PieceStand({
   const classNames = [
     'piece-stand',
     `piece-stand--${owner}`,
+    `piece-stand--${position}`,
     isActiveTurn ? 'piece-stand--active' : '',
   ]
     .filter(Boolean)
@@ -43,6 +49,7 @@ export function PieceStand({
       className={classNames}
       aria-label={`${name}の駒台`}
       data-owner={owner}
+      data-position={position}
     >
       <header className="piece-stand__header">
         <span className="piece-stand__title">
@@ -82,6 +89,7 @@ export function PieceStand({
                     <ShogiPiece
                       piece={{ owner, type, promoted: false }}
                       size="hand"
+                      isFlipped={isFlipped}
                     />
                     {count > 1 ? (
                       <span className="piece-stand__count" aria-hidden="true">

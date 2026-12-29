@@ -105,6 +105,7 @@ export interface UseShogiGameResult {
   readonly pendingPromotion: PendingPromotion | null;
   readonly pendingConfirm: PendingConfirmAction | null;
   readonly isGameOver: boolean;
+  readonly isFlipped: boolean;
   readonly isViewingPast: boolean;
   readonly ply: number;
   readonly totalPlies: number;
@@ -128,6 +129,7 @@ export interface UseShogiGameResult {
   readonly handleConfirmAction: () => void;
   readonly handleCancelConfirm: () => void;
   readonly handleNewGame: () => void;
+  readonly handleToggleFlip: () => void;
   readonly handleUndo: () => void;
   readonly handleResign: () => void;
   readonly handleGoToPly: (ply: number) => void;
@@ -155,6 +157,7 @@ export function useShogiGame(
     useState<PendingConfirmAction | null>(null);
   const [isFileBusy, setIsFileBusy] = useState(false);
   const [fileNotice, setFileNotice] = useState<FileNotice | null>(null);
+  const [isFlipped, setIsFlipped] = useState(false);
 
   const isModalOpen = pendingPromotion !== null || pendingConfirm !== null;
 
@@ -343,7 +346,15 @@ export function useShogiGame(
     setPendingPromotion(null);
     setPendingConfirm(null);
     setFileNotice(null);
+    setIsFlipped(false);
   }, []);
+
+  const handleToggleFlip = useCallback(() => {
+    if (isModalOpen || isFileBusyRef.current) {
+      return;
+    }
+    setIsFlipped((prev) => !prev);
+  }, [isModalOpen]);
 
   const handleNewGame = useCallback(() => {
     if (isModalOpen || isFileBusyRef.current) {
@@ -540,6 +551,7 @@ export function useShogiGame(
         setSelection(null);
         setPendingPromotion(null);
         setPendingConfirm(null);
+        setIsFlipped(false);
         setFileNotice({
           kind: 'info',
           message: `読み込みました: ${loaded.name}`,
@@ -627,6 +639,7 @@ export function useShogiGame(
     pendingPromotion,
     pendingConfirm,
     isGameOver,
+    isFlipped,
     isViewingPast,
     ply,
     totalPlies,
@@ -647,6 +660,7 @@ export function useShogiGame(
     handleConfirmAction,
     handleCancelConfirm,
     handleNewGame,
+    handleToggleFlip,
     handleUndo,
     handleResign,
     handleGoToPly,

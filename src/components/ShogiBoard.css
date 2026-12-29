@@ -85,11 +85,15 @@
   background-color: var(--shogi-cell-hover-bg);
 }
 
-.shogi-board__cell[data-file="1"] {
+.shogi-board-frame:not(.shogi-board-frame--flipped)
+  .shogi-board__cell[data-file="1"],
+.shogi-board-frame--flipped .shogi-board__cell[data-file="9"] {
   border-right: none;
 }
 
-.shogi-board__cell[data-rank="9"] {
+.shogi-board-frame:not(.shogi-board-frame--flipped)
+  .shogi-board__cell[data-rank="9"],
+.shogi-board-frame--flipped .shogi-board__cell[data-rank="1"] {
   border-bottom: none;
 }
 

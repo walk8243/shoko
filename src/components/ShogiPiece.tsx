@@ -1,5 +1,6 @@
 import {
   getPieceLabel,
+  getPieceSizeRank,
   isPromotablePiece,
   PLAYER_LABELS,
 } from '@/shogi/constants';
@@ -9,16 +10,28 @@ import './ShogiPiece.css';
 export interface ShogiPieceProps {
   readonly piece: Piece;
   readonly size?: 'board' | 'hand';
+  readonly isFlipped?: boolean | undefined;
 }
 
-export function ShogiPiece({ piece, size = 'board' }: ShogiPieceProps) {
+export function ShogiPiece({
+  piece,
+  size = 'board',
+  isFlipped = false,
+}: ShogiPieceProps) {
   const isPromoted = piece.promoted && isPromotablePiece(piece.type);
+  const isInverted = isFlipped
+    ? piece.owner === 'sente'
+    : piece.owner === 'gote';
+  const orientation = isInverted ? 'down' : 'up';
+  const sizeRank = getPieceSizeRank(piece.type);
   const label = getPieceLabel(piece);
   const ownerName = PLAYER_LABELS[piece.owner].name;
   const classNames = [
     'shogi-piece',
     `shogi-piece--${piece.owner}`,
     `shogi-piece--${size}`,
+    `shogi-piece--size-${sizeRank}`,
+    isInverted ? 'shogi-piece--inverted' : '',
     isPromoted ? 'shogi-piece--promoted' : '',
   ]
     .filter(Boolean)
@@ -32,6 +45,8 @@ export function ShogiPiece({ piece, size = 'board' }: ShogiPieceProps) {
       data-owner={piece.owner}
       data-piece-type={piece.type}
       data-promoted={isPromoted ? 'true' : 'false'}
+      data-size-rank={sizeRank}
+      data-orientation={orientation}
     >
       <svg
         viewBox="0 0 100 110"

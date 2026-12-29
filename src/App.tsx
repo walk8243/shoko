@@ -44,6 +44,7 @@ export function App({ initialState, fileIO }: AppProps) {
     pendingPromotion,
     pendingConfirm,
     isGameOver,
+    isFlipped,
     isViewingPast,
     ply,
     totalPlies,
@@ -64,6 +65,7 @@ export function App({ initialState, fileIO }: AppProps) {
     handleConfirmAction,
     handleCancelConfirm,
     handleNewGame,
+    handleToggleFlip,
     handleUndo,
     handleResign,
     handleGoToPly,
@@ -93,6 +95,23 @@ export function App({ initialState, fileIO }: AppProps) {
     selection?.kind === 'hand' && selection.owner === 'sente'
       ? selection.pieceType
       : null;
+  const topPlayer = isFlipped ? 'sente' : 'gote';
+  const bottomPlayer = isFlipped ? 'gote' : 'sente';
+
+  const renderPieceStand = (owner: 'sente' | 'gote') => (
+    <PieceStand
+      key={owner}
+      owner={owner}
+      hand={session.state.hands[owner]}
+      isFlipped={isFlipped}
+      isActiveTurn={session.state.turn === owner && !isGameOver}
+      selectedPieceType={
+        owner === 'gote' ? goteSelectedPiece : senteSelectedPiece
+      }
+      interactive={session.state.turn === owner && !isBoardLocked}
+      onPieceSelect={(pieceType) => handleHandPieceClick(owner, pieceType)}
+    />
+  );
 
   return (
     <div className="app-shell">
@@ -139,6 +158,16 @@ export function App({ initialState, fileIO }: AppProps) {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className="app-button"
+            aria-pressed={isFlipped}
+            disabled={isUiLocked}
+            title="盤面の視点を反転（先手視点／後手視点）"
+            onClick={handleToggleFlip}
+          >
+            盤面反転
+          </button>
           <span className="app-header__divider" aria-hidden="true" />
           <button
             type="button"
@@ -229,16 +258,10 @@ export function App({ initialState, fileIO }: AppProps) {
       ) : null}
 
       <main className="game-arena">
-        <PieceStand
-          owner="gote"
-          hand={session.state.hands.gote}
-          isActiveTurn={session.state.turn === 'gote' && !isGameOver}
-          selectedPieceType={goteSelectedPiece}
-          interactive={session.state.turn === 'gote' && !isBoardLocked}
-          onPieceSelect={(pieceType) => handleHandPieceClick('gote', pieceType)}
-        />
+        {renderPieceStand(topPlayer)}
         <ShogiBoard
           board={session.state.board}
+          isFlipped={isFlipped}
           selectedPosition={selectedBoardPosition}
           legalTargetCoords={legalTargetCoords}
           captureTargetCoords={captureTargetCoords}
@@ -246,16 +269,7 @@ export function App({ initialState, fileIO }: AppProps) {
           disabled={isBoardLocked}
           onCellClick={handleCellClick}
         />
-        <PieceStand
-          owner="sente"
-          hand={session.state.hands.sente}
-          isActiveTurn={session.state.turn === 'sente' && !isGameOver}
-          selectedPieceType={senteSelectedPiece}
-          interactive={session.state.turn === 'sente' && !isBoardLocked}
-          onPieceSelect={(pieceType) =>
-            handleHandPieceClick('sente', pieceType)
-          }
-        />
+        {renderPieceStand(bottomPlayer)}
         <KifuPanel
           history={session.history}
           currentPly={session.currentPly}
@@ -277,6 +291,7 @@ export function App({ initialState, fileIO }: AppProps) {
         <PromotionDialog
           pieceType={pendingPromotion.pieceType}
           owner={pendingPromotion.owner}
+          isFlipped={isFlipped}
           onPromote={() => handlePromotionChoice(true)}
           onKeep={() => handlePromotionChoice(false)}
           onCancel={handleCancelPromotion}

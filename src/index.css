@@ -180,6 +180,17 @@ body {
   background: var(--shogi-button-hover-bg);
 }
 
+.app-button[aria-pressed="true"] {
+  background: var(--shogi-turn-badge-bg);
+  border-color: var(--shogi-turn-badge-bg);
+  color: var(--shogi-turn-badge-text);
+}
+
+.app-button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--shogi-turn-badge-bg);
+  opacity: 0.9;
+}
+
 .app-button--danger {
   background: var(--shogi-button-danger-bg);
   color: var(--shogi-button-danger-text);
