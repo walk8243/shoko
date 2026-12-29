@@ -6,6 +6,7 @@ import './PromotionDialog.css';
 export interface PromotionDialogProps {
   readonly pieceType: BasePieceType;
   readonly owner: Player;
+  readonly isFlipped?: boolean | undefined;
   readonly onPromote: () => void;
   readonly onKeep: () => void;
   readonly onCancel: () => void;
@@ -14,6 +15,7 @@ export interface PromotionDialogProps {
 export function PromotionDialog({
   pieceType,
   owner,
+  isFlipped = false,
   onPromote,
   onKeep,
   onCancel,
@@ -95,6 +97,7 @@ export function PromotionDialog({
             <ShogiPiece
               piece={{ owner, type: pieceType, promoted: true }}
               size="hand"
+              isFlipped={isFlipped}
             />
             <span>成る</span>
           </button>
@@ -106,6 +109,7 @@ export function PromotionDialog({
             <ShogiPiece
               piece={{ owner, type: pieceType, promoted: false }}
               size="hand"
+              isFlipped={isFlipped}
             />
             <span>成らない</span>
           </button>

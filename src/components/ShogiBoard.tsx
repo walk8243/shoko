@@ -1,6 +1,8 @@
 import {
   BOARD_FILES,
   BOARD_RANKS,
+  FLIPPED_BOARD_FILES,
+  FLIPPED_BOARD_RANKS,
   getPieceLabel,
   PLAYER_LABELS,
   RANK_KANJI,
@@ -13,6 +15,7 @@ import './ShogiBoard.css';
 
 export interface ShogiBoardProps {
   readonly board: Board;
+  readonly isFlipped?: boolean | undefined;
   readonly selectedPosition?: BoardPosition | null | undefined;
   readonly legalTargetCoords?: ReadonlySet<string> | undefined;
   readonly captureTargetCoords?: ReadonlySet<string> | undefined;
@@ -23,6 +26,7 @@ export interface ShogiBoardProps {
 
 export function ShogiBoard({
   board,
+  isFlipped = false,
   selectedPosition = null,
   legalTargetCoords,
   captureTargetCoords,
@@ -30,10 +34,23 @@ export function ShogiBoard({
   disabled = false,
   onCellClick,
 }: ShogiBoardProps) {
+  const files = isFlipped ? FLIPPED_BOARD_FILES : BOARD_FILES;
+  const ranks = isFlipped ? FLIPPED_BOARD_RANKS : BOARD_RANKS;
+  const frameClassNames = [
+    'shogi-board-frame',
+    isFlipped ? 'shogi-board-frame--flipped' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <section className="shogi-board-frame" aria-label="将棋盤エリア">
+    <section
+      className={frameClassNames}
+      aria-label="将棋盤エリア"
+      data-flipped={isFlipped ? 'true' : 'false'}
+    >
       <div className="shogi-board__files" aria-hidden="true">
-        {BOARD_FILES.map((file) => (
+        {files.map((file) => (
           <span key={file} className="shogi-board__coord">
             {file}
           </span>
@@ -42,8 +59,8 @@ export function ShogiBoard({
 
       <div className="shogi-board__body">
         <div className="shogi-board__grid">
-          {BOARD_RANKS.map((rank) =>
-            BOARD_FILES.map((file) => {
+          {ranks.map((rank) =>
+            files.map((file) => {
               const piece = getPieceAt(board, { file, rank });
               const coord = `${file}${rank}`;
               const isSelected =
@@ -87,7 +104,11 @@ export function ShogiBoard({
                   onClick={() => onCellClick?.({ file, rank })}
                 >
                   {piece !== null ? (
-                    <ShogiPiece piece={piece} size="board" />
+                    <ShogiPiece
+                      piece={piece}
+                      size="board"
+                      isFlipped={isFlipped}
+                    />
                   ) : null}
                 </button>
               );
@@ -108,7 +129,7 @@ export function ShogiBoard({
         </div>
 
         <div className="shogi-board__ranks" aria-hidden="true">
-          {BOARD_RANKS.map((rank) => (
+          {ranks.map((rank) => (
             <span key={rank} className="shogi-board__coord">
               {RANK_KANJI[rank]}
             </span>

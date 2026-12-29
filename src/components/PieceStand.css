@@ -14,11 +14,11 @@
   box-shadow: var(--shogi-stand-active-ring), var(--shogi-stand-shadow);
 }
 
-.piece-stand--gote {
+.piece-stand--top {
   align-self: flex-start;
 }
 
-.piece-stand--sente {
+.piece-stand--bottom {
   align-self: flex-end;
 }
 
@@ -73,6 +73,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: clamp(38px, 4.6vw, 52px);
+  min-height: clamp(42px, 5vw, 56px);
   padding: 2px;
   border: none;
   border-radius: 6px;

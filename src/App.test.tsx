@@ -1149,3 +1149,285 @@ describe('App: 新規対局・投了の確認ダイアログ', () => {
     expect(document.activeElement).not.toBe(resignBtn);
   });
 });
+
+describe('App: 盤面反転（先手・後手視点切替）', () => {
+  it('盤面反転ボタンで座標・マス順・駒向き・駒台配置が一貫して反転し、対局状態・選択・過去手再生を維持する', () => {
+    const state = makeState(
+      [
+        { file: 7, rank: 7, owner: 'sente', type: 'pawn' },
+        { file: 2, rank: 7, owner: 'sente', type: 'pawn' },
+        { file: 3, rank: 3, owner: 'gote', type: 'pawn' },
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'sente',
+      { gold: 2 },
+      { silver: 1 },
+    );
+    const { container } = render(<App initialState={state} />);
+    const flipBtn = screen.getByRole('button', { name: '盤面反転' });
+    const boardFrame = container.querySelector('.shogi-board-frame');
+    const arena = container.querySelector('.game-arena');
+
+    // 初期状態（先手視点）
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(boardFrame?.getAttribute('data-flipped')).toBe('false');
+    expect(container.querySelector('.shogi-board__files')?.textContent).toBe(
+      '987654321',
+    );
+    expect(container.querySelector('.shogi-board__ranks')?.textContent).toBe(
+      '一二三四五六七八九',
+    );
+    const initialCells = container.querySelectorAll('[data-coord]');
+    expect(initialCells[0]?.getAttribute('data-coord')).toBe('91');
+    expect(initialCells[80]?.getAttribute('data-coord')).toBe('19');
+    expect(
+      Array.from(arena?.children ?? []).map((el) =>
+        el.getAttribute('aria-label'),
+      ),
+    ).toEqual(['後手の駒台', '将棋盤エリア', '先手の駒台', '棋譜']);
+    expect(
+      screen.getByLabelText('後手の駒台').getAttribute('data-position'),
+    ).toBe('top');
+    expect(
+      screen.getByLabelText('先手の駒台').getAttribute('data-position'),
+    ).toBe('bottom');
+
+    // 盤上駒（2七歩）選択中に反転しても選択状態と移動ガイドが維持される
+    fireEvent.click(getCell(container, '27'));
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+    expect(getCell(container, '26').getAttribute('data-legal-target')).toBe(
+      'true',
+    );
+
+    fireEvent.click(flipBtn);
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(boardFrame?.getAttribute('data-flipped')).toBe('true');
+    expect(container.querySelector('.shogi-board__files')?.textContent).toBe(
+      '123456789',
+    );
+    expect(container.querySelector('.shogi-board__ranks')?.textContent).toBe(
+      '九八七六五四三二一',
+    );
+    const flippedCells = container.querySelectorAll('[data-coord]');
+    expect(flippedCells[0]?.getAttribute('data-coord')).toBe('19');
+    expect(flippedCells[80]?.getAttribute('data-coord')).toBe('91');
+
+    // 選択・ガイドが維持される
+    expect(getCell(container, '27').getAttribute('data-selected')).toBe('true');
+    expect(getCell(container, '26').getAttribute('data-legal-target')).toBe(
+      'true',
+    );
+
+    // 駒の向きが盤上・駒台ともに反転し、駒台の見出し・枚数は維持される
+    const senteKing = getCell(container, '59').querySelector(
+      '[data-piece-type]',
+    );
+    const goteKing = getCell(container, '51').querySelector(
+      '[data-piece-type]',
+    );
+    expect(senteKing?.getAttribute('data-orientation')).toBe('down');
+    expect(senteKing?.classList.contains('shogi-piece--inverted')).toBe(true);
+    expect(goteKing?.getAttribute('data-orientation')).toBe('up');
+    expect(goteKing?.classList.contains('shogi-piece--inverted')).toBe(false);
+
+    expect(
+      Array.from(arena?.children ?? []).map((el) =>
+        el.getAttribute('aria-label'),
+      ),
+    ).toEqual(['先手の駒台', '将棋盤エリア', '後手の駒台', '棋譜']);
+    const senteStand = screen.getByLabelText('先手の駒台');
+    const goteStand = screen.getByLabelText('後手の駒台');
+    expect(senteStand.getAttribute('data-position')).toBe('top');
+    expect(goteStand.getAttribute('data-position')).toBe('bottom');
+    expect(within(senteStand).getByText('☗ 先手')).toBeTruthy();
+    expect(within(goteStand).getByText('☖ 後手')).toBeTruthy();
+    expect(senteStand.querySelector('.piece-stand__count')?.textContent).toBe(
+      '2',
+    );
+    expect(
+      senteStand
+        .querySelector('[data-piece-type="gold"]')
+        ?.getAttribute('data-orientation'),
+    ).toBe('down');
+    expect(
+      goteStand
+        .querySelector('[data-piece-type="silver"]')
+        ?.getAttribute('data-orientation'),
+    ).toBe('up');
+
+    // 反転中でも盤上移動・持ち駒打ちが正常に動作する
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    expect(screen.getByText(/手番: ☖ 後手/)).toBeTruthy();
+
+    const goteSilverBtn = within(goteStand).getByRole('button', {
+      name: '銀 1枚',
+    });
+    fireEvent.click(goteSilverBtn);
+    fireEvent.click(getCell(container, '55'));
+    expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
+    expect(
+      getCell(container, '55')
+        .querySelector('[data-piece-type="silver"]')
+        ?.getAttribute('data-orientation'),
+    ).toBe('up');
+
+    // 過去手再生中・終局後も反転状態を切り替えられる
+    const kifuPanel = screen.getByLabelText('棋譜');
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: '前手' }));
+    expect(screen.getByText('再生中（全2手）')).toBeTruthy();
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(flipBtn);
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByText('再生中（全2手）')).toBeTruthy();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+
+    fireEvent.click(within(kifuPanel).getByRole('button', { name: '最終手' }));
+    fireEvent.click(screen.getByRole('button', { name: '投了' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '投了する',
+      }),
+    );
+    expect((flipBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(flipBtn);
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('新規対局・ファイル読込成功時に先手視点へリセットされ、キャンセルや読込失敗時は反転状態を維持する', async () => {
+    const validSfen =
+      'lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1';
+    const openMock = vi
+      .fn<FileIOAdapter['openTextFile']>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ name: 'broken.sfen', content: 'invalid sfen' })
+      .mockResolvedValueOnce({ name: 'valid.sfen', content: validSfen });
+    const fileIO: FileIOAdapter = {
+      saveTextFile: vi.fn<FileIOAdapter['saveTextFile']>(),
+      openTextFile: openMock,
+    };
+
+    const { container } = render(<App fileIO={fileIO} />);
+    const flipBtn = screen.getByRole('button', { name: '盤面反転' });
+
+    // 0手目の新規対局でも先手視点にリセットされる
+    fireEvent.click(flipBtn);
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // 1手進めて反転し、新規対局キャンセル / Esc では反転状態を維持、確定時はリセット
+    fireEvent.click(getCell(container, '77'));
+    fireEvent.click(getCell(container, '76'));
+    fireEvent.click(flipBtn);
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'キャンセル',
+      }),
+    );
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '新規対局を開始',
+      }),
+    );
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // ファイル読込キャンセル（null）と読込失敗（エラー）では反転を維持し、成功時に先手視点へリセット
+    fireEvent.click(flipBtn);
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(openMock).toHaveBeenCalledTimes(1);
+    });
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toContain('valid.sfen');
+    });
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('確認ダイアログ・成り選択ダイアログ（駒アイコン反転連動）・ファイル I/O 中は盤面反転ボタンが disabled になる', async () => {
+    let resolveSave: ((value: string | null) => void) | undefined;
+    let resolveOpen: ((value: null) => void) | undefined;
+    const fileIO: FileIOAdapter = {
+      saveTextFile: () =>
+        new Promise<string | null>((resolve) => {
+          resolveSave = resolve;
+        }),
+      openTextFile: () =>
+        new Promise<null>((resolve) => {
+          resolveOpen = resolve;
+        }),
+    };
+
+    const state = makeState([
+      { file: 2, rank: 4, owner: 'sente', type: 'pawn' },
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      { file: 5, rank: 1, owner: 'gote', type: 'king' },
+    ]);
+    const { container } = render(<App initialState={state} fileIO={fileIO} />);
+    const flipBtn = screen.getByRole('button', {
+      name: '盤面反転',
+    }) as HTMLButtonElement;
+
+    // 反転中に成り選択ダイアログを開くとダイアログ内の駒も視点に合わせて下向きとなり、ボタンは disabled
+    fireEvent.click(flipBtn);
+    expect(flipBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(getCell(container, '24'));
+    fireEvent.click(getCell(container, '23'));
+    const promoDialog = screen.getByRole('dialog');
+    expect(flipBtn.disabled).toBe(true);
+    const dialogPieces = promoDialog.querySelectorAll(
+      '[data-piece-type="pawn"]',
+    );
+    expect(dialogPieces).toHaveLength(2);
+    expect(dialogPieces[0]?.getAttribute('data-orientation')).toBe('down');
+    expect(dialogPieces[1]?.getAttribute('data-orientation')).toBe('down');
+    fireEvent.click(within(promoDialog).getByRole('button', { name: /成る/ }));
+    expect(flipBtn.disabled).toBe(false);
+
+    // 確認ダイアログ表示中は disabled
+    fireEvent.click(screen.getByRole('button', { name: '投了' }));
+    expect(flipBtn.disabled).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(flipBtn.disabled).toBe(false);
+
+    // 非同期ファイル保存・読込中は disabled
+    fireEvent.click(screen.getByRole('button', { name: '棋譜保存' }));
+    expect(flipBtn.disabled).toBe(true);
+    resolveSave?.('C:\\games\\flip-test.kif');
+    await waitFor(() => {
+      expect(flipBtn.disabled).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    expect(flipBtn.disabled).toBe(true);
+    resolveOpen?.(null);
+    await waitFor(() => {
+      expect(flipBtn.disabled).toBe(false);
+    });
+  });
+});
