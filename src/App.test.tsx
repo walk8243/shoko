@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1429,5 +1430,294 @@ describe('App: 盤面反転（先手・後手視点切替）', () => {
     await waitFor(() => {
       expect(flipBtn.disabled).toBe(false);
     });
+  });
+});
+
+function pressKeyOnFocused(key: string): void {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) {
+    throw new Error(`No focused element for key ${key}`);
+  }
+  fireEvent.keyDown(active, { key });
+  if ((key === 'Enter' || key === ' ') && active instanceof HTMLButtonElement) {
+    fireEvent.click(active);
+  }
+}
+
+function getTabbableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), select:not([disabled]), [tabindex="0"]:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0);
+}
+
+describe('App: キーボード矢印キー操作・フォーカス移動', () => {
+  it('矢印キー・Enter/Space・Escape のみで盤上駒の選択・キャンセル・移動・反転視点移動が完結する', () => {
+    const { container } = render(<App />);
+
+    // 初期状態で盤面上は 5五 のみ tabIndex=0
+    expect(
+      container.querySelectorAll('.shogi-board__cell[tabindex="0"]'),
+    ).toHaveLength(1);
+    const cell55 = getCell(container, '55');
+    expect(cell55.tabIndex).toBe(0);
+
+    // 5五 → 7七（左2・下2）へ矢印キー移動して Enter で選択
+    cell55.focus();
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('ArrowDown');
+    expect(document.activeElement).toBe(getCell(container, '77'));
+
+    pressKeyOnFocused('Enter');
+    expect(getCell(container, '77').getAttribute('data-selected')).toBe('true');
+
+    // 7六へ移動してから Escape で選択解除し、フォーカスが 7六 に留まることを確認
+    pressKeyOnFocused('ArrowUp');
+    expect(document.activeElement).toBe(getCell(container, '76'));
+    const escEvent = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(escEvent);
+    });
+    expect(escEvent.defaultPrevented).toBe(true);
+    expect(getCell(container, '77').getAttribute('data-selected')).toBe(
+      'false',
+    );
+    expect(document.activeElement).toBe(getCell(container, '76'));
+
+    // 再度 7七へ戻り Space で選択 → 7六へ移動 → Space で移動確定
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused(' ');
+    pressKeyOnFocused('ArrowUp');
+    pressKeyOnFocused(' ');
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    expect(screen.getByText(/手番: ☖ 後手/)).toBeTruthy();
+
+    // 盤面反転してもアクティブマス（7六）が維持され、見た目方向（ArrowUp=rank+1, ArrowRight=file+1）で後手 3三→3四 を指せる
+    const flipBtn = screen.getByRole('button', { name: '盤面反転' });
+    fireEvent.click(flipBtn);
+    expect(getCell(container, '76').tabIndex).toBe(0);
+
+    // 7六 から反転時の見た目方向で 3三（file-4, rank-3 → ArrowLeft×4, ArrowDown×3）へ移動
+    getCell(container, '76').focus();
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('ArrowDown');
+    expect(document.activeElement).toBe(getCell(container, '33'));
+
+    pressKeyOnFocused('Enter');
+    // 後手視点で手前（上）へ1マス = 3四（rank+1）
+    pressKeyOnFocused('ArrowUp');
+    expect(document.activeElement).toBe(getCell(container, '34'));
+    pressKeyOnFocused('Enter');
+    expect(screen.getByTestId('ply-counter').textContent).toBe('2手目');
+  });
+
+  it('Roving tabindex により Tab/Shift+Tab 1回で盤面と駒台を往復して持ち駒打ちまで完了できる', () => {
+    const state = makeState(
+      [
+        { file: 5, rank: 9, owner: 'sente', type: 'king' },
+        { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      ],
+      'sente',
+      { gold: 1 },
+    );
+    const { container } = render(<App initialState={state} />);
+    const cell55 = getCell(container, '55');
+    cell55.focus();
+
+    // 盤面の次の tabbable 要素は手番側（先手）の持ち駒ボタン（81マスを巡回しない）
+    const tabbables = getTabbableElements(container);
+    const boardIndex = tabbables.indexOf(cell55);
+    const nextEl = tabbables[boardIndex + 1];
+    const handGoldBtn = within(screen.getByLabelText('先手の駒台')).getByRole(
+      'button',
+      { name: '金 1枚' },
+    );
+    expect(nextEl).toBe(handGoldBtn);
+
+    // 持ち駒ボタンを Enter で選択 → Shift+Tab で1回で盤面（5五）に戻る
+    handGoldBtn.focus();
+    pressKeyOnFocused('Enter');
+    expect(handGoldBtn.getAttribute('data-selected')).toBe('true');
+
+    const prevEl = tabbables[boardIndex];
+    expect(prevEl).toBe(cell55);
+    prevEl?.focus();
+
+    // 矢印キーで 5四 へ移動して Space で金打ち完了
+    pressKeyOnFocused('ArrowUp');
+    pressKeyOnFocused(' ');
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    expect(
+      getCell(container, '54').querySelector('[data-piece-type="gold"]'),
+    ).toBeTruthy();
+  });
+
+  it('成り選択ダイアログのキーボード操作・フォーカス復帰（通常時のみ復帰・詰み時は非復帰）が機能する', () => {
+    const normalState = makeState([
+      { file: 2, rank: 4, owner: 'sente', type: 'pawn' },
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+      { file: 5, rank: 1, owner: 'gote', type: 'king' },
+    ]);
+    const { container } = render(<App initialState={normalState} />);
+
+    // 5五 → 2四（右3・上1）へ移動して選択 → 2三へ移動して成りダイアログ表示
+    const cell55 = getCell(container, '55');
+    cell55.focus();
+    pressKeyOnFocused('ArrowRight');
+    pressKeyOnFocused('ArrowRight');
+    pressKeyOnFocused('ArrowRight');
+    pressKeyOnFocused('ArrowUp');
+    expect(document.activeElement).toBe(getCell(container, '24'));
+    pressKeyOnFocused('Enter');
+    pressKeyOnFocused('ArrowUp');
+    expect(document.activeElement).toBe(getCell(container, '23'));
+    pressKeyOnFocused('Enter');
+
+    const dialog = screen.getByRole('dialog');
+    const promoteBtn = within(dialog).getByRole('button', { name: /成る/ });
+    const keepBtn = within(dialog).getByRole('button', { name: /成らない/ });
+    const cancelBtn = within(dialog).getByRole('button', {
+      name: 'キャンセル',
+    });
+    expect(document.activeElement).toBe(promoteBtn);
+
+    // 矢印キーで選択肢を巡回できる
+    pressKeyOnFocused('ArrowRight');
+    expect(document.activeElement).toBe(keepBtn);
+    pressKeyOnFocused('ArrowDown');
+    expect(document.activeElement).toBe(cancelBtn);
+    pressKeyOnFocused('ArrowLeft');
+    expect(document.activeElement).toBe(keepBtn);
+    pressKeyOnFocused('ArrowUp');
+    expect(document.activeElement).toBe(promoteBtn);
+
+    // Esc キャンセルで元のマス（2三）へフォーカス復帰する
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(getCell(container, '23'));
+
+    // 再度ダイアログを開き「成る」を確定すると成り完了＆元のマス（2三）へフォーカス復帰する
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('Enter');
+    pressKeyOnFocused('ArrowUp');
+    pressKeyOnFocused('Enter');
+    pressKeyOnFocused('Enter');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('ply-counter').textContent).toBe('1手目');
+    expect(
+      getCell(container, '23')
+        .querySelector('[data-piece-type="pawn"]')
+        ?.getAttribute('data-promoted'),
+    ).toBe('true');
+    expect(document.activeElement).toBe(getCell(container, '23'));
+
+    cleanup();
+
+    // 成りで詰み終局する場合は盤面マスが disabled になるためフォーカス復帰を試みない
+    const mateState = makeState([
+      { file: 5, rank: 1, owner: 'gote', type: 'king' },
+      { file: 4, rank: 2, owner: 'sente', type: 'gold' },
+      { file: 6, rank: 2, owner: 'sente', type: 'gold' },
+      { file: 5, rank: 4, owner: 'sente', type: 'rook' },
+      { file: 5, rank: 9, owner: 'sente', type: 'king' },
+    ]);
+    const { container: mateContainer } = render(
+      <App initialState={mateState} />,
+    );
+    const cell54 = getCell(mateContainer, '54');
+    cell54.focus();
+    pressKeyOnFocused('Enter');
+    pressKeyOnFocused('ArrowUp');
+    pressKeyOnFocused('ArrowUp');
+    expect(document.activeElement).toBe(getCell(mateContainer, '52'));
+    pressKeyOnFocused('Enter');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    pressKeyOnFocused('Enter');
+    expect(screen.getByText(/詰み — ☗ 先手の勝ち/)).toBeTruthy();
+    expect(getCell(mateContainer, '52').disabled).toBe(true);
+    expect(document.activeElement).not.toBe(getCell(mateContainer, '52'));
+  });
+
+  it('アクティブマスが新規対局確定・ファイル読込成功時のみ 5五 にリセットされ、キャンセルや失敗時は維持される', async () => {
+    const validSfen =
+      'lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1';
+    const openMock = vi
+      .fn<FileIOAdapter['openTextFile']>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ name: 'broken.sfen', content: 'invalid sfen' })
+      .mockResolvedValueOnce({ name: 'valid.sfen', content: validSfen });
+    const fileIO: FileIOAdapter = {
+      saveTextFile: vi.fn<FileIOAdapter['saveTextFile']>(),
+      openTextFile: openMock,
+    };
+
+    const { container } = render(<App fileIO={fileIO} />);
+
+    // 7七歩を指してアクティブマスを 7六 へ移動
+    const cell55 = getCell(container, '55');
+    cell55.focus();
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowLeft');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('ArrowDown');
+    pressKeyOnFocused('Enter');
+    pressKeyOnFocused('ArrowUp');
+    pressKeyOnFocused('Enter');
+    expect(getCell(container, '76').tabIndex).toBe(0);
+
+    // 新規対局キャンセルでは 7六 のまま維持
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'キャンセル',
+      }),
+    );
+    expect(getCell(container, '76').tabIndex).toBe(0);
+
+    // 新規対局確定で 5五 にリセット
+    fireEvent.click(screen.getByRole('button', { name: '新規対局' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '新規対局を開始',
+      }),
+    );
+    expect(getCell(container, '55').tabIndex).toBe(0);
+
+    // 再び 4五 へ移動してファイル読込テスト
+    getCell(container, '55').focus();
+    pressKeyOnFocused('ArrowRight');
+    expect(getCell(container, '45').tabIndex).toBe(0);
+
+    // キャンセル・読込失敗では 4五 を維持
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(openMock).toHaveBeenCalledTimes(1);
+    });
+    expect(getCell(container, '45').tabIndex).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+    expect(getCell(container, '45').tabIndex).toBe(0);
+
+    // 読込成功時に 5五 にリセット
+    fireEvent.click(screen.getByRole('button', { name: '開く' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toContain('valid.sfen');
+    });
+    expect(getCell(container, '55').tabIndex).toBe(0);
   });
 });
