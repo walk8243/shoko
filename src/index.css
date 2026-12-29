@@ -122,6 +122,38 @@ body {
   background: var(--shogi-header-border);
 }
 
+.app-theme-select {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--shogi-button-border);
+  background: var(--shogi-button-bg);
+  color: var(--shogi-button-text);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.app-theme-select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.app-theme-select:focus-visible {
+  outline: 2px solid var(--shogi-focus-ring);
+  outline-offset: 2px;
+}
+
+.app-theme-select:hover:not(:disabled) {
+  background: var(--shogi-button-hover-bg);
+}
+
+.app-theme-select option {
+  background-color: var(--shogi-dialog-bg);
+  color: var(--shogi-dialog-text);
+}
+
 .app-button {
   padding: 5px 12px;
   border-radius: 6px;
@@ -204,7 +236,7 @@ body {
 }
 
 .file-notice__close:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--shogi-notice-close-hover-bg);
 }
 
 .game-result-banner {

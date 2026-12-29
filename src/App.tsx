@@ -4,7 +4,9 @@ import { PieceStand } from '@/components/PieceStand';
 import { PromotionDialog } from '@/components/PromotionDialog';
 import { ShogiBoard } from '@/components/ShogiBoard';
 import { useShogiGame } from '@/hooks/useShogiGame';
+import { useTheme } from '@/hooks/useTheme';
 import type { FileIOAdapter } from '@/services/fileIO';
+import { THEME_OPTIONS } from '@/services/theme';
 import { PLAYER_LABELS } from '@/shogi/constants';
 import type { GameState, GameStatus } from '@/shogi/types';
 
@@ -35,6 +37,7 @@ function formatGameResult(status: GameStatus): string | null {
 }
 
 export function App({ initialState, fileIO }: AppProps) {
+  const { themeId, handleThemeChange } = useTheme();
   const {
     session,
     selection,
@@ -117,6 +120,23 @@ export function App({ initialState, fileIO }: AppProps) {
         </div>
 
         <div className="app-header__controls">
+          <select
+            className="app-theme-select"
+            aria-label="テーマ選択"
+            title="盤面・駒のデザインテーマを切り替え"
+            value={themeId}
+            disabled={isUiLocked}
+            onChange={(event) => {
+              handleThemeChange(event.target.value);
+            }}
+          >
+            {THEME_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <span className="app-header__divider" aria-hidden="true" />
           <button
             type="button"
             className="app-button"
