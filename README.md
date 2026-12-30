@@ -129,7 +129,13 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - **`Frontend (Lint, Test, Build)`**: `npm ci` → `npm run check` → `npm test` → `npm run build`
 - **`Rust (fmt, clippy, test)`**: `cargo fmt --manifest-path src-tauri/Cargo.toml --check` → `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` → `cargo test --manifest-path src-tauri/Cargo.toml`
 
-`main` ブランチは GitHub Repository Rulesets で保護されており、直 push・force push・ブランチ削除は禁止され、Pull Request 経由かつ上記 2 ジョブの通過がマージ必須条件になっています。
+### main ブランチ保護とマージ運用（Protect main）
+デフォルトブランチ（`main`）は GitHub Repository Ruleset **`Protect main`**（管理者を含めバイパスなし: `bypass_actors: []`）およびリポジトリ設定により、以下のポリシーで運用されています。
+
+- **禁止操作**: ブランチ削除禁止（`deletion`）・force push 禁止（`non_fast_forward`）・直 push 禁止（Pull Request 経由必須）
+- **必須ステータスチェック**: 上記 CI 2 ジョブ（`Frontend (Lint, Test, Build)` / `Rust (fmt, clippy, test)`）の通過が必須（マージ前の最新 `main` 追従強制 `strict_required_status_checks_policy` は無効）
+- **レビュー・承認設定**: 個人開発での自己 PR マージを阻害しないよう、必須承認レビュー数は `0`（`required_approving_review_count: 0`）、帰属不明コミット混入時の追加承認要求も無効（`require_extra_approval_for_unattributed_changes: false`）
+- **マージ方式**: Ruleset（`allowed_merge_methods: ["merge"]`）およびリポジトリ設定ともに **Merge commit（`Create a merge commit`）のみ許可**（Squash merge・Rebase merge は無効、マージ後のブランチ自動削除は有効）
 
 ## 使用方法
 1. アプリケーションを起動
@@ -152,11 +158,11 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## 開発への参加
 プロジェクトへの貢献を歓迎します：
-1. このリポジトリをフォーク
-2. 新しい機能用のブランチを作成 (`git checkout -b feature/amazing-feature`)
-3. 変更をコミット (`git commit -m '新機能を追加'`)
-4. ブランチにプッシュ (`git push origin feature/amazing-feature`)
-5. プルリクエストを作成
+1. このリポジトリをフォーク（または最新 `main` を取得）
+2. 作業用ブランチを作成 (`git checkout -b feature/issue-<番号>-<概要>` または `fix/issue-<番号>-<概要>`)
+3. 日本語 Conventional Commits 形式でコミット (`git commit -m "feat: 新機能を追加"`)
+4. ブランチにプッシュ (`git push -u origin <ブランチ名>`)
+5. `.github/pull_request_template.md` に沿って関連 Issue（`Closes #<番号>`）・達成条件・検証手順を記載し、Pull Request を作成（マージ方式は `Create a merge commit`）
 
 ## 今後の開発予定
 - [ ] 詰将棋モードの追加
