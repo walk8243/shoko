@@ -1,0 +1,411 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      app_version: ${{ steps.verify.outputs.app_version }}
+      is_tag_release: ${{ steps.verify.outputs.is_tag_release }}
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - name: Validate manifest versions and tag
+        id: verify
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+
+          const strictSemver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+          function extractCargoPackageVersion(cargoToml) {
+            let inPackage = false;
+            for (const rawLine of cargoToml.split(/\r?\n/)) {
+              const line = rawLine.trim();
+              if (!line || line.startsWith('#')) continue;
+              if (line.startsWith('[')) {
+                inPackage = line === '[package]';
+                continue;
+              }
+              if (inPackage) {
+                const match = /^version\s*=\s*"([^"]*)"\s*$/.exec(line);
+                if (match) return match[1];
+              }
+            }
+            throw new Error('Failed to extract [package].version from src-tauri/Cargo.toml');
+          }
+
+          function extractCargoLockVersion(cargoLock, packageName) {
+            const versions = [];
+            let inBlock = false;
+            let name;
+            let version;
+            const flush = () => {
+              if (inBlock && name === packageName) {
+                if (!version) {
+                  throw new Error(`Cargo.lock entry "${packageName}" is missing version`);
+                }
+                versions.push(version);
+              }
+              name = undefined;
+              version = undefined;
+            };
+            for (const rawLine of cargoLock.split(/\r?\n/)) {
+              const line = rawLine.trim();
+              if (!line || line.startsWith('#')) continue;
+              if (line.startsWith('[')) {
+                flush();
+                inBlock = line === '[[package]]';
+                continue;
+              }
+              if (!inBlock) continue;
+              const nameMatch = /^name\s*=\s*"([^"]*)"\s*$/.exec(line);
+              if (nameMatch) {
+                name = nameMatch[1];
+                continue;
+              }
+              const verMatch = /^version\s*=\s*"([^"]*)"\s*$/.exec(line);
+              if (verMatch) version = verMatch[1];
+            }
+            flush();
+            if (versions.length !== 1) {
+              throw new Error(
+                `Expected 1 Cargo.lock entry for "${packageName}", found ${versions.length}`,
+              );
+            }
+            return versions[0];
+          }
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const pkgLock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const tauriConf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+          const cargoToml = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
+          const cargoLock = fs.readFileSync('src-tauri/Cargo.lock', 'utf8');
+
+          const versions = {
+            'package.json': pkg.version,
+            'package-lock.json': pkgLock.version,
+            'package-lock.json (packages[""])': pkgLock.packages?.['']?.version,
+            'src-tauri/tauri.conf.json': tauriConf.version,
+            'src-tauri/Cargo.toml': extractCargoPackageVersion(cargoToml),
+            'src-tauri/Cargo.lock': extractCargoLockVersion(cargoLock, 'shoko'),
+          };
+
+          const expected = pkg.version;
+          if (typeof expected !== 'string' || !strictSemver.test(expected)) {
+            throw new Error(`Invalid strict SemVer in package.json: "${String(expected)}"`);
+          }
+          for (const [source, actual] of Object.entries(versions)) {
+            if (actual !== expected) {
+              throw new Error(
+                `Version mismatch in ${source}: expected "${expected}", got "${String(actual)}"`,
+              );
+            }
+          }
+
+          const eventName = process.env.EVENT_NAME ?? '';
+          const refType = process.env.REF_TYPE ?? '';
+          const refName = process.env.REF_NAME ?? '';
+          const isTagRelease = eventName === 'push' && refType === 'tag';
+
+          if (isTagRelease) {
+            const expectedTag = `v${expected}`;
+            if (refName !== expectedTag) {
+              throw new Error(
+                `Git tag "${refName}" does not match manifest version "${expected}" (expected "${expectedTag}")`,
+              );
+            }
+          }
+
+          const githubOutput = process.env.GITHUB_OUTPUT;
+          if (!githubOutput) {
+            throw new Error('GITHUB_OUTPUT environment variable is not set');
+          }
+          fs.appendFileSync(
+            githubOutput,
+            `app_version=${expected}\nis_tag_release=${isTagRelease}\n`,
+            'utf8',
+          );
+          console.log(`Verified manifest version ${expected} (is_tag_release=${isTagRelease})`);
+          EOF
+
+      - name: Get or create Draft GitHub Release
+        id: release
+        if: steps.verify.outputs.is_tag_release == 'true'
+        uses: actions/github-script@v9
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        with:
+          script: |
+            const tagName = process.env.TAG_NAME;
+            if (!tagName) {
+              core.setFailed('TAG_NAME environment variable is empty.');
+              return;
+            }
+
+            const releases = await github.paginate(
+              github.rest.repos.listReleases,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+              },
+            );
+
+            const matching = releases.filter((r) => r.tag_name === tagName);
+            const published = matching.find((r) => !r.draft);
+            if (published) {
+              core.setFailed(
+                `Published GitHub Release already exists for tag "${tagName}" (${published.html_url}). Refusing to overwrite a published release.`,
+              );
+              return;
+            }
+
+            const drafts = matching.filter((r) => r.draft);
+            if (drafts.length > 1) {
+              core.setFailed(
+                `Multiple (${drafts.length}) Draft GitHub Releases exist for tag "${tagName}". Clean up duplicate drafts before re-running.`,
+              );
+              return;
+            }
+
+            if (drafts.length === 1) {
+              const existing = drafts[0];
+              core.info(
+                `Reusing existing Draft GitHub Release id=${existing.id} (${existing.html_url})`,
+              );
+              core.setOutput('release_id', String(existing.id));
+              return;
+            }
+
+            const { data: created } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tagName,
+              name: tagName,
+              draft: true,
+              prerelease: false,
+              generate_release_notes: true,
+            });
+            core.info(
+              `Created Draft GitHub Release id=${created.id} (${created.html_url})`,
+            );
+            core.setOutput('release_id', String(created.id));
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: prepare
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            runs_on: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            artifact_name: shoko-windows-x64
+            expected_bundles: msi:.msi,nsis:-setup.exe
+            artifact_glob: |
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          - label: macos-arm64
+            runs_on: macos-latest
+            rust_target: aarch64-apple-darwin
+            artifact_name: shoko-macos-arm64
+            expected_bundles: dmg:_aarch64.dmg,macos:.app.tar.gz
+            artifact_glob: |
+              src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+              src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+          - label: macos-x64
+            runs_on: macos-latest
+            rust_target: x86_64-apple-darwin
+            artifact_name: shoko-macos-x64
+            expected_bundles: dmg:_x64.dmg,macos:.app.tar.gz
+            artifact_glob: |
+              src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+              src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz
+          - label: linux-x64
+            runs_on: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-gnu
+            artifact_name: shoko-linux-x64
+            expected_bundles: deb:.deb,rpm:.rpm,appimage:.AppImage
+            artifact_glob: |
+              src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
+              src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/rpm/*.rpm
+              src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install Tauri v2 Linux dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+
+          packages=(
+            libwebkit2gtk-4.1-dev
+            libayatana-appindicator3-dev
+            librsvg2-dev
+            libssl-dev
+            libxdo-dev
+            patchelf
+            xdg-utils
+            file
+          )
+
+          apt_opts=(
+            -o Acquire::Retries=3
+            -o Acquire::http::Timeout=20
+            -o Acquire::https::Timeout=20
+          )
+
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            apt_opts+=(
+              -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+              -o Dir::Etc::sourceparts=-
+              -o APT::Get::List-Cleanup=0
+            )
+          fi
+
+          download_deps() {
+            sudo DEBIAN_FRONTEND=noninteractive timeout -k 15s 120s \
+              apt-get "${apt_opts[@]}" update &&
+              sudo DEBIAN_FRONTEND=noninteractive timeout -k 15s 180s \
+                apt-get "${apt_opts[@]}" install -y --no-install-recommends --no-upgrade --download-only \
+                "${packages[@]}"
+          }
+
+          if ! download_deps; then
+            echo "::warning::Primary Ubuntu apt mirror timed out or failed; switching away from azure.archive.ubuntu.com and retrying..."
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              if grep -Eqv '^[[:space:]]*(#|$)|azure\.archive\.ubuntu\.com' /etc/apt/apt-mirrors.txt; then
+                sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+              else
+                printf 'http://archive.ubuntu.com/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+              fi
+            fi
+            for src in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+              if [ -f "$src" ]; then
+                sudo sed -i -E 's|https?://[^/[:space:]]*azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$src"
+              fi
+            done
+            download_deps
+          fi
+
+          sudo DEBIAN_FRONTEND=noninteractive \
+            apt-get "${apt_opts[@]}" install -y --no-install-recommends --no-upgrade \
+            "${packages[@]}"
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.label }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri desktop bundles
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Avoid linuxdeploy bundled strip failure on Ubuntu 24.04+ .relr.dyn ELF sections and FUSE requirement on hosted runners
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          args: --target ${{ matrix.rust_target }}
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: false
+
+      - name: Verify expected bundle files exist
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+          EXPECTED_BUNDLES: ${{ matrix.expected_bundles }}
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const target = process.env.RUST_TARGET ?? '';
+          const specs = (process.env.EXPECTED_BUNDLES ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (!target || specs.length === 0) {
+            throw new Error('RUST_TARGET and EXPECTED_BUNDLES must be non-empty');
+          }
+
+          const bundleRoot = path.join('src-tauri', 'target', target, 'release', 'bundle');
+          for (const spec of specs) {
+            const [subDir, suffix] = spec.split(':');
+            if (!subDir || !suffix) {
+              throw new Error(`Invalid bundle spec: "${spec}"`);
+            }
+            const dirPath = path.join(bundleRoot, subDir);
+            if (!fs.existsSync(dirPath)) {
+              throw new Error(`Expected bundle directory missing: ${dirPath}`);
+            }
+            const matched = fs
+              .readdirSync(dirPath)
+              .filter((name) => name.endsWith(suffix))
+              .filter((name) => fs.statSync(path.join(dirPath, name)).size > 0);
+            if (matched.length === 0) {
+              throw new Error(`No non-empty bundle ending with "${suffix}" found in ${dirPath}`);
+            }
+            console.log(`Verified ${subDir}: ${matched.join(', ')}`);
+          }
+          EOF
+
+      - name: Upload workflow artifacts (manual run only)
+        if: needs.prepare.outputs.is_tag_release != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
+          retention-days: 14

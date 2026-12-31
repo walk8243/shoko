@@ -145,6 +145,23 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - **レビュー・承認設定**: 個人開発での自己 PR マージを阻害しないよう、必須承認レビュー数は `0`（`required_approving_review_count: 0`）、帰属不明コミット混入時の追加承認要求も無効（`require_extra_approval_for_unattributed_changes: false`）
 - **マージ方式**: Ruleset（`allowed_merge_methods: ["merge"]`）およびリポジトリ設定ともに **Merge commit（`Create a merge commit`）のみ許可**（Squash merge・Rebase merge は無効、マージ後のブランチ自動削除は有効）
 
+## CD（マルチ OS ビルド＆リリース自動化）
+`v*` バージョンタグの push または手動トリガー（`workflow_dispatch`）により、GitHub Actions（`.github/workflows/release.yml`）が以下の 4 ターゲット向けデスクトップアプリパッケージを並列ビルドします（現時点ではコード署名・公証および自動アップデータは未導入）。
+
+- **Windows (x64)**: `.msi` / NSIS `-setup.exe`（`windows-latest` / `x86_64-pc-windows-msvc`）
+- **macOS (Apple Silicon)**: `_aarch64.dmg` / `.app.tar.gz`（`macos-latest` / `aarch64-apple-darwin`）
+- **macOS (Intel)**: `_x64.dmg` / `.app.tar.gz`（`macos-latest` / `x86_64-apple-darwin`）
+- **Linux (x64)**: `.deb` / `.rpm` / `.AppImage`（`ubuntu-24.04` / `x86_64-unknown-linux-gnu`）
+
+### 手動ビルド検証（`workflow_dispatch`）
+GitHub Actions の `Release` ワークフローを手動実行（または `gh workflow run release.yml`）すると、GitHub Release は作成せず、全 4 ターゲットのビルドを実行して **GitHub Actions Artifacts**（`shoko-windows-x64` / `shoko-macos-arm64` / `shoko-macos-x64` / `shoko-linux-x64`）にパッケージを保存します。
+
+### バージョンリリース手順（`v*` タグ）
+1. 全マニフェスト（`package.json`・`package-lock.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml`・`src-tauri/Cargo.lock`）のバージョンを同一の SemVer（例: `1.1.0`）に更新して `main` へマージ
+2. 対象コミットに `v<バージョン>` タグ（例: `v1.1.0`）を作成して push（`git tag v1.1.0 && git push origin v1.1.0`）
+3. `prepare` ジョブでタグ名とマニフェストバージョンの一致検証および単一の **Draft（下書き）GitHub Release** 作成が行われ、`build` ジョブで全 4 ターゲットの成果物が添付される
+4. GitHub Releases 画面で添付ファイルと自動生成されたリリースノートを確認し、手動で **Publish release** を実行して公開する
+
 ## 使用方法
 1. アプリケーションを起動
 2. メインメニューから対局モードを選択

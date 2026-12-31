@@ -239,6 +239,444 @@ function extractCiSetupNodeSteps(ciYaml: string): readonly CiSetupNodeStep[] {
   return steps;
 }
 
+interface ReleaseMatrixTarget {
+  readonly label: string;
+  readonly runsOn: string;
+  readonly rustTarget: string;
+}
+
+const REQUIRED_RELEASE_TARGETS: readonly ReleaseMatrixTarget[] = [
+  {
+    label: 'windows-x64',
+    runsOn: 'windows-latest',
+    rustTarget: 'x86_64-pc-windows-msvc',
+  },
+  {
+    label: 'macos-arm64',
+    runsOn: 'macos-latest',
+    rustTarget: 'aarch64-apple-darwin',
+  },
+  {
+    label: 'macos-x64',
+    runsOn: 'macos-latest',
+    rustTarget: 'x86_64-apple-darwin',
+  },
+  {
+    label: 'linux-x64',
+    runsOn: 'ubuntu-24.04',
+    rustTarget: 'x86_64-unknown-linux-gnu',
+  },
+];
+
+function stripYamlScalarValue(raw: string): string {
+  const withoutComment = raw.split('#')[0]?.trim() ?? raw.trim();
+  if (
+    (withoutComment.startsWith("'") && withoutComment.endsWith("'")) ||
+    (withoutComment.startsWith('"') && withoutComment.endsWith('"'))
+  ) {
+    return withoutComment.slice(1, -1);
+  }
+  return withoutComment;
+}
+
+function getYamlIndent(line: string): number {
+  return /^(\s*)/.exec(line)?.[1]?.length ?? 0;
+}
+
+function extractReleaseMatrixTargets(
+  releaseYaml: string,
+): readonly ReleaseMatrixTarget[] {
+  const lines = releaseYaml.split(/\r?\n/);
+  const targets: ReleaseMatrixTarget[] = [];
+
+  let includeIndent: number | undefined;
+  let itemIndent: number | undefined;
+  let current: { label?: string; runsOn?: string; rustTarget?: string } = {};
+
+  const flushItem = () => {
+    if (
+      current.label !== undefined ||
+      current.runsOn !== undefined ||
+      current.rustTarget !== undefined
+    ) {
+      if (
+        current.label === undefined ||
+        current.runsOn === undefined ||
+        current.rustTarget === undefined
+      ) {
+        throw new Error(
+          `Incomplete matrix entry in release.yml: ${JSON.stringify(current)}`,
+        );
+      }
+      targets.push({
+        label: current.label,
+        runsOn: current.runsOn,
+        rustTarget: current.rustTarget,
+      });
+    }
+    current = {};
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = getYamlIndent(rawLine);
+
+    if (includeIndent === undefined) {
+      if (/^include:\s*$/.test(trimmed)) {
+        includeIndent = indent;
+      }
+      continue;
+    }
+
+    if (indent <= includeIndent) {
+      flushItem();
+      includeIndent = undefined;
+      itemIndent = undefined;
+      continue;
+    }
+
+    if (trimmed.startsWith('- ')) {
+      if (itemIndent === undefined || indent === itemIndent) {
+        flushItem();
+        itemIndent = indent;
+        const inlineEntry = trimmed.slice(2).trim();
+        const labelMatch = /^label:\s*(.+)$/.exec(inlineEntry);
+        if (labelMatch?.[1] !== undefined) {
+          current.label = stripYamlScalarValue(labelMatch[1]);
+        }
+        const runsOnMatch = /^runs_on:\s*(.+)$/.exec(inlineEntry);
+        if (runsOnMatch?.[1] !== undefined) {
+          current.runsOn = stripYamlScalarValue(runsOnMatch[1]);
+        }
+        const targetMatch = /^rust_target:\s*(.+)$/.exec(inlineEntry);
+        if (targetMatch?.[1] !== undefined) {
+          current.rustTarget = stripYamlScalarValue(targetMatch[1]);
+        }
+      }
+      continue;
+    }
+
+    if (itemIndent !== undefined && indent > itemIndent) {
+      const labelMatch = /^label:\s*(.+)$/.exec(trimmed);
+      if (labelMatch?.[1] !== undefined) {
+        current.label = stripYamlScalarValue(labelMatch[1]);
+      }
+      const runsOnMatch = /^runs_on:\s*(.+)$/.exec(trimmed);
+      if (runsOnMatch?.[1] !== undefined) {
+        current.runsOn = stripYamlScalarValue(runsOnMatch[1]);
+      }
+      const targetMatch = /^rust_target:\s*(.+)$/.exec(trimmed);
+      if (targetMatch?.[1] !== undefined) {
+        current.rustTarget = stripYamlScalarValue(targetMatch[1]);
+      }
+    }
+  }
+  flushItem();
+
+  return targets;
+}
+
+function validateReleaseWorkflow(releaseYaml: string): void {
+  const lines = releaseYaml.split(/\r?\n/);
+
+  // 1. on.push.tags に v* が含まれ、かつ on.workflow_dispatch が定義されていること
+  let inOnSection = false;
+  let onIndent = 0;
+  let inPushSection = false;
+  let pushIndent = 0;
+  let inTagsSection = false;
+  let tagsIndent = 0;
+  let hasVTagTrigger = false;
+  let hasWorkflowDispatch = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = getYamlIndent(rawLine);
+
+    if (!inOnSection) {
+      if (indent === 0 && /^on:\s*$/.test(trimmed)) {
+        inOnSection = true;
+        onIndent = indent;
+      }
+      continue;
+    }
+
+    if (indent <= onIndent) {
+      break;
+    }
+
+    if (inTagsSection && indent <= tagsIndent) {
+      inTagsSection = false;
+    }
+    if (inPushSection && indent <= pushIndent) {
+      inPushSection = false;
+      inTagsSection = false;
+    }
+
+    if (/^workflow_dispatch:\s*$/.test(trimmed) && indent > onIndent) {
+      hasWorkflowDispatch = true;
+      continue;
+    }
+    if (/^push:\s*$/.test(trimmed) && indent > onIndent) {
+      inPushSection = true;
+      pushIndent = indent;
+      continue;
+    }
+    if (inPushSection && /^tags:\s*/.test(trimmed)) {
+      const inlineTags = trimmed.slice('tags:'.length).trim();
+      if (inlineTags.length > 0) {
+        if (/^\[.*['"]?v\*['"]?.*\]$/.test(inlineTags)) {
+          hasVTagTrigger = true;
+        }
+      } else {
+        inTagsSection = true;
+        tagsIndent = indent;
+      }
+      continue;
+    }
+    if (inTagsSection && trimmed.startsWith('- ')) {
+      if (stripYamlScalarValue(trimmed.slice(2)) === 'v*') {
+        hasVTagTrigger = true;
+      }
+    }
+  }
+
+  if (!hasVTagTrigger) {
+    throw new Error('release.yml must configure on.push.tags with "v*"');
+  }
+  if (!hasWorkflowDispatch) {
+    throw new Error('release.yml must configure on.workflow_dispatch trigger');
+  }
+
+  // 2. トップレベル permissions が contents: read のみ（最小権限）であること
+  const jobsLineIndex = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+  if (jobsLineIndex === -1) {
+    throw new Error('release.yml must define a top-level jobs section');
+  }
+  const headerLines = lines.slice(0, jobsLineIndex);
+  let inTopPermissions = false;
+  const topPermissionEntries: string[] = [];
+  for (const rawLine of headerLines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = getYamlIndent(rawLine);
+    if (indent === 0) {
+      if (/^permissions:\s+\S+/.test(trimmed)) {
+        throw new Error(
+          'release.yml top-level permissions must not use shorthand like write-all/read-all',
+        );
+      }
+      inTopPermissions = /^permissions:\s*$/.test(trimmed);
+      continue;
+    }
+    if (inTopPermissions) {
+      const entryWithoutComment = trimmed.split('#')[0]?.trim() ?? trimmed;
+      topPermissionEntries.push(entryWithoutComment);
+    }
+  }
+  if (
+    topPermissionEntries.length !== 1 ||
+    !/^contents:\s*['"]?read['"]?$/.test(topPermissionEntries[0] ?? '')
+  ) {
+    throw new Error(
+      'release.yml must declare top-level permissions with only "contents: read"',
+    );
+  }
+
+  // 3. 必須 4 ターゲットの完全一致（label / runs_on / rust_target）
+  const targets = extractReleaseMatrixTargets(releaseYaml);
+  const actualKeys = targets.map(
+    (t) => `${t.label}|${t.runsOn}|${t.rustTarget}`,
+  );
+  const uniqueKeys = new Set(actualKeys);
+  if (uniqueKeys.size !== actualKeys.length) {
+    throw new Error('release.yml contains duplicate build matrix targets');
+  }
+  const requiredKeys = new Set(
+    REQUIRED_RELEASE_TARGETS.map(
+      (t) => `${t.label}|${t.runsOn}|${t.rustTarget}`,
+    ),
+  );
+  if (
+    uniqueKeys.size !== requiredKeys.size ||
+    [...requiredKeys].some((key) => !uniqueKeys.has(key))
+  ) {
+    throw new Error(
+      `release.yml build matrix targets mismatch: got [${actualKeys.join(', ')}]`,
+    );
+  }
+
+  // 4. Draft リリース作成ポリシーの検証
+  if (!/^\s*draft:\s*true\s*(?:,)?\s*(?:#.*)?$/m.test(releaseYaml)) {
+    throw new Error('release.yml must create GitHub Releases with draft: true');
+  }
+  if (/^\s*draft:\s*false\s*(?:,)?\s*(?:#.*)?$/m.test(releaseYaml)) {
+    throw new Error('release.yml must not hardcode draft: false');
+  }
+
+  // 5. 各ステップのガード・キャッシュ分離・署名/アップデータ無効化・Linux AppImage環境変数の検証
+  let stepIndent: number | undefined;
+  let stepLines: string[] = [];
+  let hasGatedReleaseScript = false;
+  let hasValidTauriActionStep = false;
+  let hasMatrixKeyedRustCache = false;
+  let hasGatedUploadArtifact = false;
+
+  const flushStep = () => {
+    if (stepLines.length === 0) {
+      return;
+    }
+
+    const usesGithubScript = stepLines.some((line) =>
+      /^\s*(?:-\s+)?uses:\s*['"]?actions\/github-script@/.test(line),
+    );
+    if (usesGithubScript) {
+      const hasTagOnlyGuard = stepLines.some((line) =>
+        /^\s*(?:-\s+)?if:\s*['"]?steps\.verify\.outputs\.is_tag_release\s*==\s*'true'['"]?\s*(?:#.*)?$/.test(
+          line,
+        ),
+      );
+      if (!hasTagOnlyGuard) {
+        throw new Error(
+          "release.yml must gate actions/github-script Draft Release creation with if: steps.verify.outputs.is_tag_release == 'true'",
+        );
+      }
+      hasGatedReleaseScript = true;
+    }
+
+    const usesRustCache = stepLines.some((line) =>
+      /^\s*(?:-\s+)?uses:\s*['"]?Swatinem\/rust-cache@/.test(line),
+    );
+    if (usesRustCache) {
+      const hasMatrixLabelKey = stepLines.some((line) =>
+        /^\s*key:\s*['"]?\$\{\{\s*matrix\.label\s*\}\}['"]?\s*(?:#.*)?$/.test(
+          line,
+        ),
+      );
+      if (hasMatrixLabelKey) {
+        hasMatrixKeyedRustCache = true;
+      }
+    }
+
+    const usesTauriAction = stepLines.some((line) =>
+      /^\s*(?:-\s+)?uses:\s*['"]?tauri-apps\/tauri-action@/.test(line),
+    );
+    if (usesTauriAction) {
+      const hasTagNameInput = stepLines.some((line) =>
+        /^\s*tagName:\s*/.test(line),
+      );
+      if (hasTagNameInput) {
+        throw new Error(
+          'release.yml must not pass tagName to tauri-action (prevents unintended Release creation on workflow_dispatch and parallel Draft races)',
+        );
+      }
+      const hasPreparedReleaseId = stepLines.some((line) =>
+        /^\s*releaseId:\s*['"]?\$\{\{\s*needs\.prepare\.outputs\.release_id\s*\}\}['"]?\s*(?:#.*)?$/.test(
+          line,
+        ),
+      );
+      if (!hasPreparedReleaseId) {
+        throw new Error(
+          'release.yml must pass releaseId from needs.prepare.outputs.release_id to tauri-action',
+        );
+      }
+      const disablesUpdaterJson = stepLines.some((line) =>
+        /^\s*uploadUpdaterJson:\s*false\s*(?:#.*)?$/.test(line),
+      );
+      if (!disablesUpdaterJson) {
+        throw new Error(
+          'release.yml must explicitly set uploadUpdaterJson: false on tauri-action',
+        );
+      }
+      const disablesUpdaterSignatures = stepLines.some((line) =>
+        /^\s*uploadUpdaterSignatures:\s*false\s*(?:#.*)?$/.test(line),
+      );
+      if (!disablesUpdaterSignatures) {
+        throw new Error(
+          'release.yml must explicitly set uploadUpdaterSignatures: false on tauri-action',
+        );
+      }
+      const hasNoStrip = stepLines.some((line) =>
+        /^\s*NO_STRIP:\s*['"]?true['"]?\s*(?:#.*)?$/.test(line),
+      );
+      const hasAppImageExtractAndRun = stepLines.some((line) =>
+        /^\s*APPIMAGE_EXTRACT_AND_RUN:\s*['"]?1['"]?\s*(?:#.*)?$/.test(line),
+      );
+      if (!hasNoStrip || !hasAppImageExtractAndRun) {
+        throw new Error(
+          'release.yml must set NO_STRIP="true" and APPIMAGE_EXTRACT_AND_RUN="1" on tauri-action for Ubuntu 24.04 AppImage bundling',
+        );
+      }
+      hasValidTauriActionStep = true;
+    }
+
+    const usesUploadArtifact = stepLines.some((line) =>
+      /^\s*(?:-\s+)?uses:\s*['"]?actions\/upload-artifact@/.test(line),
+    );
+    const hasManualOnlyGuard = stepLines.some((line) =>
+      /^\s*(?:-\s+)?if:\s*['"]?needs\.prepare\.outputs\.is_tag_release\s*!=\s*'true'['"]?\s*(?:#.*)?$/.test(
+        line,
+      ),
+    );
+    if (usesUploadArtifact && hasManualOnlyGuard) {
+      hasGatedUploadArtifact = true;
+    }
+    stepLines = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = getYamlIndent(rawLine);
+    const isListItem = /^\s*-\s+/.test(rawLine);
+
+    if (stepIndent !== undefined && indent <= stepIndent) {
+      flushStep();
+      stepIndent = undefined;
+    }
+
+    if (isListItem && stepIndent === undefined) {
+      stepIndent = indent;
+      stepLines.push(rawLine);
+      continue;
+    }
+
+    if (stepIndent !== undefined) {
+      stepLines.push(rawLine);
+    }
+  }
+  flushStep();
+
+  if (!hasGatedReleaseScript) {
+    throw new Error(
+      'release.yml must define a tag-gated actions/github-script step for single Draft Release creation',
+    );
+  }
+  if (!hasMatrixKeyedRustCache) {
+    throw new Error(
+      'release.yml must configure Swatinem/rust-cache with matrix.label key to avoid macOS cache collisions',
+    );
+  }
+  if (!hasValidTauriActionStep) {
+    throw new Error('release.yml must define a tauri-apps/tauri-action step');
+  }
+  if (!hasGatedUploadArtifact) {
+    throw new Error(
+      "release.yml must gate actions/upload-artifact with if: needs.prepare.outputs.is_tag_release != 'true'",
+    );
+  }
+}
+
 function extractReadmeRuntimeVersions(
   readme: string,
   runtimeLabel: 'Node.js' | 'npm',
@@ -340,7 +778,7 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
     expect(extractMinimumMajorFromEngineRange(pkgNpmEngine)).toBeGreaterThan(0);
   });
 
-  it('ci.ymlとREADME.mdのNode.js/npm定義が単一情報源と整合している', () => {
+  it('ci.yml・release.ymlとREADME.mdのNode.js/npm定義が単一情報源と整合している', () => {
     const nodeMajor = parseNodeVersionFile(readUtf8('.node-version'));
     const packageJson = JSON.parse(readUtf8('package.json')) as PackageManifest;
     const npmEngine = packageJson.engines?.npm;
@@ -359,6 +797,15 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
       expect(step.nodeVersionFiles).toEqual(['.node-version']);
     }
 
+    const releaseSteps = extractCiSetupNodeSteps(
+      readUtf8('.github/workflows/release.yml'),
+    );
+    expect(releaseSteps.length).toBeGreaterThanOrEqual(2);
+    for (const step of releaseSteps) {
+      expect(step.hasHardcodedNodeVersion).toBe(false);
+      expect(step.nodeVersionFiles).toEqual(['.node-version']);
+    }
+
     const readme = readUtf8('README.md');
     const readmeNodeVersions = extractReadmeRuntimeVersions(readme, 'Node.js');
     const readmeNpmVersions = extractReadmeRuntimeVersions(readme, 'npm');
@@ -371,6 +818,12 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
     for (const version of readmeNpmVersions) {
       expect(version).toBe(`v${npmMajor}.0.0`);
     }
+  });
+
+  it('release.ymlのトリガー・4ターゲット・Draft配布ポリシーが整合している', () => {
+    expect(() =>
+      validateReleaseWorkflow(readUtf8('.github/workflows/release.yml')),
+    ).not.toThrow();
   });
 });
 
@@ -484,5 +937,173 @@ jobs:
       'v11.0.0',
       'v10.0.0',
     ]);
+  });
+
+  it('release.ymlの必須トリガー・ターゲット欠落・署名/Draft設定ドリフトを検出できる', () => {
+    const validReleaseYaml = `
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    steps:
+      - name: Create release
+        if: steps.verify.outputs.is_tag_release == 'true'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.repos.createRelease({
+              draft: true,
+            });
+  build:
+    strategy:
+      matrix:
+        include:
+          - label: windows-x64
+            runs_on: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+          - label: macos-arm64
+            runs_on: macos-latest
+            rust_target: aarch64-apple-darwin
+          - label: macos-x64
+            runs_on: macos-latest
+            rust_target: x86_64-apple-darwin
+          - label: linux-x64
+            runs_on: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-gnu
+    steps:
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: \${{ matrix.label }}
+      - name: Build
+        uses: tauri-apps/tauri-action@v1
+        env:
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        with:
+          releaseId: \${{ needs.prepare.outputs.release_id }}
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: false
+      - name: Upload artifact
+        if: needs.prepare.outputs.is_tag_release != 'true'
+        uses: actions/upload-artifact@v7
+`;
+    expect(() => validateReleaseWorkflow(validReleaseYaml)).not.toThrow();
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('workflow_dispatch:', ''),
+      ),
+    ).toThrow(/workflow_dispatch/);
+
+    expect(() =>
+      validateReleaseWorkflow(validReleaseYaml.replace("- 'v*'", "- 'app-*'")),
+    ).toThrow(/v\*/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'permissions:\n  contents: read',
+          'permissions: write-all',
+        ),
+      ),
+    ).toThrow(/permissions/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'permissions:\n  contents: read',
+          'permissions:\n  contents: read\n  packages: write',
+        ),
+      ),
+    ).toThrow(/only "contents: read"/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '          - label: linux-x64\n            runs_on: ubuntu-24.04\n            rust_target: x86_64-unknown-linux-gnu\n',
+          '',
+        ),
+      ),
+    ).toThrow(/targets mismatch/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          "        if: steps.verify.outputs.is_tag_release == 'true'\n",
+          '',
+        ),
+      ),
+    ).toThrow(/is_tag_release == 'true'/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('draft: true,', 'draft: false,'),
+      ),
+    ).toThrow(/draft: true/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(`          key: \${{ matrix.label }}\n`, ''),
+      ),
+    ).toThrow(/matrix\.label/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          releaseId: \${{ needs.prepare.outputs.release_id }}`,
+          `          releaseId: \${{ needs.prepare.outputs.release_id }}\n          tagName: v__VERSION__`,
+        ),
+      ),
+    ).toThrow(/tagName/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          releaseId: \${{ needs.prepare.outputs.release_id }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/releaseId/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'uploadUpdaterJson: false',
+          'uploadUpdaterJson: true',
+        ),
+      ),
+    ).toThrow(/uploadUpdaterJson: false/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'uploadUpdaterSignatures: false',
+          'uploadUpdaterSignatures: true',
+        ),
+      ),
+    ).toThrow(/uploadUpdaterSignatures: false/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('          NO_STRIP: "true"\n', ''),
+      ),
+    ).toThrow(/NO_STRIP/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          "        if: needs.prepare.outputs.is_tag_release != 'true'\n",
+          '',
+        ),
+      ),
+    ).toThrow(/is_tag_release != 'true'/);
   });
 });
