@@ -2,7 +2,10 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defaultExclude, defineConfig } from 'vitest/config';
 
-const NODE_TEST_INCLUDE = ['src/shogi/**/*.{test,spec}.ts'];
+const NODE_TEST_INCLUDE = [
+  'src/shogi/**/*.{test,spec}.ts',
+  'src/projectMetadata.test.ts',
+];
 
 export default defineConfig({
   plugins: [react()],

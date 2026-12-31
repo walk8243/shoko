@@ -28,3 +28,4 @@ tauri-plugin-fs = "2"
 
 [dev-dependencies]
 tauri = { version = "2.13.1", features = ["test"] }
+toml = "1"
