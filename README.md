@@ -1,7 +1,7 @@
 # 将皇 (Shoko)
 
 <p align="center">
-  <img src="assets/icon-large.jpg" alt="将皇 (Shoko)" width="240" />
+  <img src="assets/cover.jpg" alt="将皇 (Shoko)" width="240" />
 </p>
 
 ## 概要

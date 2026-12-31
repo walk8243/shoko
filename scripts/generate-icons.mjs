@@ -11,8 +11,8 @@ const TAURI_CLI_BIN = require.resolve('@tauri-apps/cli/tauri.js');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const ASSETS_DIR = path.join(ROOT_DIR, 'assets');
-const SMALL_MASTER = path.join(ASSETS_DIR, 'icon-small.jpg');
-const LARGE_MASTER = path.join(ASSETS_DIR, 'icon-large.jpg');
+const SMALL_MASTER = path.join(ASSETS_DIR, 'icon-small.png');
+const LARGE_MASTER = path.join(ASSETS_DIR, 'icon-large.png');
 const TAURI_ICONS_DIR = path.join(ROOT_DIR, 'src-tauri', 'icons');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
