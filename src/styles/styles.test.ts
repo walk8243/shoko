@@ -226,6 +226,13 @@ describe('SCSS 移行構成とコンパイル整合性', () => {
     const themeSelectBlock = extractCssRuleBlock(indexCss, '.app-theme-select');
     expect(themeSelectBlock).toContain('background-color:');
     expect(themeSelectBlock).not.toMatch(/(^|[\s;])background\s*:/);
+    const gameArenaCss = indexCss.slice(indexCss.indexOf('.game-arena'));
+    expect(gameArenaCss.indexOf('@media (max-width: 1080px)')).toBeGreaterThan(
+      -1,
+    );
+    expect(gameArenaCss.indexOf('@media (max-width: 1080px)')).toBeLessThan(
+      gameArenaCss.indexOf('@media (max-width: 820px)'),
+    );
 
     const boardCss = compiled.get('src/components/ShogiBoard.scss') ?? '';
     for (const token of [
@@ -241,6 +248,9 @@ describe('SCSS 移行構成とコンパイル整合性', () => {
       );
     }
     expect(boardCss).not.toContain('.shogi-board-frame__');
+    expect(boardCss.indexOf('@media (max-width: 1080px)')).toBeLessThan(
+      boardCss.indexOf('@media (max-width: 820px)'),
+    );
 
     const pieceCss = compiled.get('src/components/ShogiPiece.scss') ?? '';
     for (const size of ['xl', 'lg', 'md', 'sm', 'xs']) {
@@ -255,6 +265,14 @@ describe('SCSS 移行構成とコンパイル整合性', () => {
     expect(standCss).toContain(
       '.piece-stand__button:not(:disabled, .piece-stand__button--selected):hover',
     );
+    // 同詳細度の .piece-stand--top / --bottom より後にモバイル @media の .piece-stand (align-self: center) が出力されること
+    const standTopIndex = standCss.indexOf('.piece-stand--top');
+    const standBottomIndex = standCss.indexOf('.piece-stand--bottom');
+    const standMobileMediaIndex = standCss.indexOf('@media (max-width: 820px)');
+    expect(standTopIndex).toBeGreaterThan(-1);
+    expect(standBottomIndex).toBeGreaterThan(-1);
+    expect(standMobileMediaIndex).toBeGreaterThan(standTopIndex);
+    expect(standMobileMediaIndex).toBeGreaterThan(standBottomIndex);
 
     const kifuCss = compiled.get('src/components/KifuPanel.scss') ?? '';
     expect(kifuCss).toContain('.kifu-panel__row--active');
