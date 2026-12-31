@@ -2,6 +2,8 @@
 *
 !*/
 !*.scss
+.git/
+.agents/
 node_modules/
 dist/
 src-tauri/
