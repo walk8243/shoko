@@ -243,16 +243,18 @@ jobs:
             runs_on: macos-latest
             rust_target: aarch64-apple-darwin
             artifact_name: shoko-macos-arm64
-            expected_bundles: dmg:_aarch64.dmg
+            expected_bundles: dmg:_aarch64.dmg,macos:.app.tar.gz
             artifact_glob: |
               src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+              src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
           - label: macos-x64
             runs_on: macos-latest
             rust_target: x86_64-apple-darwin
             artifact_name: shoko-macos-x64
-            expected_bundles: dmg:_x64.dmg
+            expected_bundles: dmg:_x64.dmg,macos:.app.tar.gz
             artifact_glob: |
               src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+              src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz
           - label: linux-x64
             runs_on: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
