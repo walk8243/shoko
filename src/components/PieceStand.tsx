@@ -5,7 +5,7 @@ import {
 } from '@/shogi/constants';
 import type { HandCounts, HandPieceType, Player } from '@/shogi/types';
 import { ShogiPiece } from './ShogiPiece';
-import './PieceStand.css';
+import './PieceStand.scss';
 
 export interface PieceStandProps {
   readonly owner: Player;

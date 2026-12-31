@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { BasePieceType, Player } from '@/shogi/types';
 import { ShogiPiece } from './ShogiPiece';
-import './PromotionDialog.css';
+import './PromotionDialog.scss';
 
 export interface PromotionDialogProps {
   readonly pieceType: BasePieceType;
