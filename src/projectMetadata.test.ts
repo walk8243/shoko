@@ -40,7 +40,7 @@ interface TauriConfigManifest {
   readonly version: string;
 }
 
-interface CiSetupNodeConfig {
+interface CiSetupNodeStep {
   readonly nodeVersionFiles: readonly string[];
   readonly hasHardcodedNodeVersion: boolean;
 }
@@ -175,9 +175,8 @@ function extractSemverRangeMajor(range: string): number {
   return Number.parseInt(major, 10);
 }
 
-function extractCiSetupNodeConfig(ciYaml: string): CiSetupNodeConfig {
-  const nodeVersionFiles: string[] = [];
-  let hasHardcodedNodeVersion = false;
+function extractCiSetupNodeSteps(ciYaml: string): readonly CiSetupNodeStep[] {
+  const steps: CiSetupNodeStep[] = [];
 
   let currentStepIndent: number | undefined;
   let currentStepLines: string[] = [];
@@ -192,6 +191,8 @@ function extractCiSetupNodeConfig(ciYaml: string): CiSetupNodeConfig {
       ),
     );
     if (usesSetupNode) {
+      const nodeVersionFiles: string[] = [];
+      let hasHardcodedNodeVersion = false;
       for (const line of currentStepLines) {
         const versionFileMatch =
           /^\s*node-version-file:\s*['"]?([^'"\s#]+)['"]?\s*(?:#.*)?$/.exec(
@@ -204,6 +205,7 @@ function extractCiSetupNodeConfig(ciYaml: string): CiSetupNodeConfig {
           hasHardcodedNodeVersion = true;
         }
       }
+      steps.push({ nodeVersionFiles, hasHardcodedNodeVersion });
     }
     currentStepLines = [];
   };
@@ -234,7 +236,7 @@ function extractCiSetupNodeConfig(ciYaml: string): CiSetupNodeConfig {
   }
   flushStep();
 
-  return { nodeVersionFiles, hasHardcodedNodeVersion };
+  return steps;
 }
 
 function extractReadmeRuntimeVersions(
@@ -242,12 +244,19 @@ function extractReadmeRuntimeVersions(
   runtimeLabel: 'Node.js' | 'npm',
 ): readonly string[] {
   const escapedLabel = runtimeLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`${escapedLabel}\\s*\\(v([^)\\s]+)以上\\)`, 'g');
+  const pattern = new RegExp(
+    `(?<![A-Za-z0-9_-])${escapedLabel}\\s*\\(([^)]*)\\)`,
+    'g',
+  );
   const versions: string[] = [];
   for (const match of readme.matchAll(pattern)) {
-    const version = match[1];
-    if (version !== undefined) {
-      versions.push(version);
+    const inner = match[1];
+    if (inner === undefined) {
+      continue;
+    }
+    const suffixIndex = inner.indexOf('以上');
+    if (suffixIndex !== -1) {
+      versions.push(inner.slice(0, suffixIndex).trim());
     }
   }
   return versions;
@@ -341,13 +350,13 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
     }
     const npmMajor = extractMinimumMajorFromEngineRange(npmEngine);
 
-    const ciConfig = extractCiSetupNodeConfig(
+    const ciSteps = extractCiSetupNodeSteps(
       readUtf8('.github/workflows/ci.yml'),
     );
-    expect(ciConfig.hasHardcodedNodeVersion).toBe(false);
-    expect(ciConfig.nodeVersionFiles.length).toBeGreaterThanOrEqual(1);
-    for (const fileRef of ciConfig.nodeVersionFiles) {
-      expect(fileRef).toBe('.node-version');
+    expect(ciSteps.length).toBeGreaterThanOrEqual(1);
+    for (const step of ciSteps) {
+      expect(step.hasHardcodedNodeVersion).toBe(false);
+      expect(step.nodeVersionFiles).toEqual(['.node-version']);
     }
 
     const readme = readUtf8('README.md');
@@ -357,10 +366,10 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
     expect(readmeNodeVersions.length).toBeGreaterThanOrEqual(1);
     expect(readmeNpmVersions.length).toBeGreaterThanOrEqual(1);
     for (const version of readmeNodeVersions) {
-      expect(version).toBe(`${nodeMajor}.0.0`);
+      expect(version).toBe(`v${nodeMajor}.0.0`);
     }
     for (const version of readmeNpmVersions) {
-      expect(version).toBe(`${npmMajor}.0.0`);
+      expect(version).toBe(`v${npmMajor}.0.0`);
     }
   });
 });
@@ -431,8 +440,8 @@ version = "2.0.0"
     );
   });
 
-  it('ci.ymlのハードコードnode-versionおよびREADMEの複数箇所ドリフトを検出できる', () => {
-    const hardcodedCi = `
+  it('ci.ymlのハードコード・指定漏れおよびREADMEの複数箇所ドリフトを検出できる', () => {
+    const driftedCi = `
 jobs:
   frontend:
     steps:
@@ -440,25 +449,40 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
+  e2e:
+    steps:
+      - name: Setup Node.js without version-file
+        uses: actions/setup-node@v7
+        with:
+          cache: npm
 `;
-    expect(extractCiSetupNodeConfig(hardcodedCi)).toEqual({
-      nodeVersionFiles: [],
-      hasHardcodedNodeVersion: true,
-    });
+    expect(extractCiSetupNodeSteps(driftedCi)).toEqual([
+      {
+        nodeVersionFiles: [],
+        hasHardcodedNodeVersion: true,
+      },
+      {
+        nodeVersionFiles: [],
+        hasHardcodedNodeVersion: false,
+      },
+    ]);
 
     const driftedReadme = `
 - Node.js (v26.0.0以上)
 - npm (v11.0.0以上)
-- Node.js (v22.0.0以上)
-- npm (v10.0.0以上)
+- Node.js (v22.0.0以上、LTS)
+- Node.js (26.0.0以上)
+- npm (v10.0.0 以上)
+- pnpm (v9.0.0以上)
 `;
     expect(extractReadmeRuntimeVersions(driftedReadme, 'Node.js')).toEqual([
+      'v26.0.0',
+      'v22.0.0',
       '26.0.0',
-      '22.0.0',
     ]);
     expect(extractReadmeRuntimeVersions(driftedReadme, 'npm')).toEqual([
-      '11.0.0',
-      '10.0.0',
+      'v11.0.0',
+      'v10.0.0',
     ]);
   });
 });

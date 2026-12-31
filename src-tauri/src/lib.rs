@@ -175,14 +175,15 @@ mod tests {
         Ok(config)
     }
 
+    fn is_strict_numeric_identifier(part: &str) -> bool {
+        !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && (part.len() == 1 || !part.starts_with('0'))
+    }
+
     fn is_strict_semver(version: &str) -> bool {
         let parts: Vec<&str> = version.split('.').collect();
-        parts.len() == 3
-            && parts.iter().all(|part| {
-                !part.is_empty()
-                    && part.bytes().all(|b| b.is_ascii_digit())
-                    && (part.len() == 1 || !part.starts_with('0'))
-            })
+        parts.len() == 3 && parts.iter().copied().all(is_strict_numeric_identifier)
     }
 
     fn normalize_msrv_to_three_components(msrv: &str) -> Result<String, String> {
@@ -191,8 +192,13 @@ mod tests {
             return Err(format!("MSRV must have 2 or 3 numeric components: {msrv}"));
         }
         for part in &parts {
+            if !is_strict_numeric_identifier(part) {
+                return Err(format!(
+                    "MSRV component must be a non-leading-zero integer: {msrv}"
+                ));
+            }
             part.parse::<u32>()
-                .map_err(|_| format!("MSRV component must be numeric: {msrv}"))?;
+                .map_err(|_| format!("MSRV component overflow: {msrv}"))?;
         }
         if parts.len() == 2 {
             Ok(format!("{}.{}.0", parts[0], parts[1]))
@@ -235,9 +241,7 @@ mod tests {
                 let trimmed = line.trim();
                 if let Some(value) = trimmed.strip_prefix("toolchain:") {
                     let scalar = strip_yaml_scalar(value);
-                    if !scalar.is_empty() {
-                        toolchain_override = Some(scalar.to_string());
-                    }
+                    toolchain_override = Some(scalar.to_string());
                 } else if let Some(value) = trimmed.strip_prefix("components:") {
                     let scalar = strip_yaml_scalar(value);
                     components = scalar
@@ -294,12 +298,14 @@ mod tests {
             let mut rest = line;
             while let Some(start_idx) = rest.find("Rust (") {
                 let after_prefix = &rest[start_idx + "Rust (".len()..];
-                if let Some(end_idx) = after_prefix.find("以上") {
-                    versions.push(after_prefix[..end_idx].trim());
-                    rest = &after_prefix[end_idx + "以上".len()..];
-                } else {
+                let Some(close_paren_idx) = after_prefix.find(')') else {
                     break;
+                };
+                let inside_parens = &after_prefix[..close_paren_idx];
+                if let Some(end_idx) = inside_parens.find("以上") {
+                    versions.push(inside_parens[..end_idx].trim());
                 }
+                rest = &after_prefix[close_paren_idx + ')'.len_utf8()..];
             }
         }
         versions
@@ -505,6 +511,8 @@ profile = "minimal"
             "1.94.2"
         );
         assert!(normalize_msrv_to_three_components("1").is_err());
+        assert!(normalize_msrv_to_three_components("+1.94").is_err());
+        assert!(normalize_msrv_to_three_components("1.09").is_err());
 
         let drifted_ci = r#"
 jobs:
@@ -525,7 +533,7 @@ jobs:
             }]
         );
 
-        let drifted_readme = "- Rust (1.94.0以上、`rustup`)\n- Rust (1.95.0以上、`rustup`)\n";
+        let drifted_readme = "Rust (Tauri v2) および Node.js (v26.0.0以上)\n- Rust (1.94.0以上、`rustup`)\n- Rust (1.95.0以上、`rustup`)\n";
         assert_eq!(
             extract_readme_rust_versions(drifted_readme),
             vec!["1.94.0", "1.95.0"]
