@@ -14,7 +14,8 @@
       "!dist",
       "!node_modules",
       "!.agents",
-      "!**/*.md"
+      "!**/*.md",
+      "!**/*.scss"
     ]
   },
   "formatter": {
