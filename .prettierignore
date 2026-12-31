@@ -1,0 +1,7 @@
+# Biome が管理するファイルとの競合を防ぐため、デフォルトで全除外し .scss のみ許可する
+*
+!*/
+!*.scss
+node_modules/
+dist/
+src-tauri/

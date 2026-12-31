@@ -1,5 +1,6 @@
 .shogi-piece {
   --shogi-piece-scale: 1;
+
   display: flex;
   align-items: center;
   justify-content: center;
@@ -34,6 +35,7 @@
   &--hand {
     --shogi-hand-base-width: clamp(36px, 4.4vw, 50px);
     --shogi-hand-base-height: clamp(40px, 4.8vw, 54px);
+
     width: calc(var(--shogi-hand-base-width) * var(--shogi-piece-scale));
     height: calc(var(--shogi-hand-base-height) * var(--shogi-piece-scale));
   }
