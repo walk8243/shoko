@@ -539,4 +539,99 @@ jobs:
             vec!["1.94.0", "1.95.0"]
         );
     }
+
+    #[test]
+    fn build_script_watches_all_configured_and_present_icon_assets() {
+        use std::path::{Component, Path};
+
+        fn collect_icon_files(base: &Path, dir: &Path, out: &mut HashSet<String>) {
+            for entry in std::fs::read_dir(dir).expect("icons directory should be readable") {
+                let entry = entry.expect("icons directory entry should be readable");
+                let path = entry.path();
+                if entry
+                    .file_type()
+                    .expect("file_type should succeed")
+                    .is_dir()
+                {
+                    collect_icon_files(base, &path, out);
+                } else {
+                    let rel = path
+                        .strip_prefix(base)
+                        .expect("icon path must reside under CARGO_MANIFEST_DIR")
+                        .components()
+                        .filter_map(|component| match component {
+                            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    out.insert(rel);
+                }
+            }
+        }
+
+        let raw_watched = env!("SHOKO_WATCHED_ICONS");
+        let watched_list: Vec<&str> = raw_watched.split(',').collect();
+        assert!(
+            !watched_list.is_empty() && watched_list.iter().all(|entry| !entry.is_empty()),
+            "SHOKO_WATCHED_ICONS must contain non-empty comma-separated entries"
+        );
+
+        let mut sorted = watched_list.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            watched_list, sorted,
+            "SHOKO_WATCHED_ICONS must be emitted in deterministic sorted order"
+        );
+
+        let watched_set: HashSet<String> = watched_list
+            .iter()
+            .map(|entry| (*entry).to_string())
+            .collect();
+        assert_eq!(
+            watched_set.len(),
+            watched_list.len(),
+            "SHOKO_WATCHED_ICONS must not contain duplicate paths"
+        );
+
+        let tauri_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json"))
+                .expect("tauri.conf.json should be valid JSON");
+        let bundle_icons = tauri_conf
+            .get("bundle")
+            .and_then(|bundle| bundle.get("icon"))
+            .and_then(serde_json::Value::as_array)
+            .expect("bundle.icon array should exist");
+        assert!(
+            !bundle_icons.is_empty(),
+            "bundle.icon must declare at least one icon"
+        );
+        for icon in bundle_icons {
+            let icon_path = icon
+                .as_str()
+                .expect("bundle.icon entry should be a string")
+                .replace('\\', "/");
+            assert!(
+                watched_set.contains(&icon_path),
+                "bundle.icon entry missing from build.rs watch list: {icon_path}"
+            );
+        }
+
+        assert!(
+            watched_set.contains("icons/icon.ico"),
+            "Windows resource icon icons/icon.ico must be watched"
+        );
+        assert!(
+            watched_set.contains("icons/icon.png"),
+            "Unix fallback icon icons/icon.png must be watched"
+        );
+
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut disk_set = HashSet::new();
+        collect_icon_files(manifest_dir, &manifest_dir.join("icons"), &mut disk_set);
+        assert_eq!(
+            watched_set, disk_set,
+            "build.rs watched icons must exactly match files under src-tauri/icons/"
+        );
+    }
 }
