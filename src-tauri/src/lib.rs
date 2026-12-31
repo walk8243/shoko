@@ -292,6 +292,45 @@ mod tests {
         steps
     }
 
+    fn validate_release_workflow_rust_targets(release_yaml: &str) -> Result<(), String> {
+        let mut actual_targets = Vec::new();
+        for raw_line in release_yaml.lines() {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let after_dash = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+            if let Some(value) = after_dash.strip_prefix("rust_target:") {
+                let target = strip_yaml_scalar(value);
+                if target.is_empty() {
+                    return Err("release.yml rust_target entry must not be empty".to_string());
+                }
+                actual_targets.push(target);
+            }
+        }
+
+        let unique_targets: HashSet<&str> = actual_targets.iter().copied().collect();
+        if unique_targets.len() != actual_targets.len() {
+            return Err(format!(
+                "release.yml contains duplicate rust_target entries: {actual_targets:?}"
+            ));
+        }
+
+        let expected_targets: HashSet<&str> = HashSet::from([
+            "x86_64-pc-windows-msvc",
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+        ]);
+        if unique_targets != expected_targets {
+            return Err(format!(
+                "release.yml rust_target set mismatch: expected={expected_targets:?}, actual={unique_targets:?}"
+            ));
+        }
+
+        Ok(())
+    }
+
     fn extract_readme_rust_versions(readme: &str) -> Vec<&str> {
         let mut versions = Vec::new();
         for line in readme.lines() {
@@ -358,6 +397,28 @@ mod tests {
             );
             assert_eq!(step_components, expected_components);
         }
+
+        let release_yml = include_str!("../../.github/workflows/release.yml");
+        let release_steps = extract_ci_rust_toolchain_steps(release_yml);
+        assert!(
+            !release_steps.is_empty(),
+            "release.yml must configure dtolnay/rust-toolchain"
+        );
+        for step in &release_steps {
+            assert_eq!(step.channel, toolchain.channel);
+            if let Some(override_channel) = &step.toolchain_override {
+                assert_eq!(override_channel, &toolchain.channel);
+            }
+            let step_components: HashSet<&str> =
+                step.components.iter().map(String::as_str).collect();
+            assert_eq!(
+                step.components.len(),
+                step_components.len(),
+                "release.yml rust-toolchain components must not contain duplicates"
+            );
+        }
+        validate_release_workflow_rust_targets(release_yml)
+            .expect("release.yml must define the 4 expected Rust build targets");
 
         let readme = include_str!("../../README.md");
         let expected_readme_version =
@@ -537,6 +598,39 @@ jobs:
         assert_eq!(
             extract_readme_rust_versions(drifted_readme),
             vec!["1.94.0", "1.95.0"]
+        );
+
+        let valid_release_targets = r#"
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - rust_target: x86_64-pc-windows-msvc
+          - rust_target: aarch64-apple-darwin
+          - rust_target: x86_64-apple-darwin
+          - rust_target: x86_64-unknown-linux-gnu
+"#;
+        assert!(validate_release_workflow_rust_targets(valid_release_targets).is_ok());
+        assert!(
+            validate_release_workflow_rust_targets(
+                &valid_release_targets
+                    .replace("          - rust_target: x86_64-unknown-linux-gnu\n", "")
+            )
+            .is_err()
+        );
+        assert!(
+            validate_release_workflow_rust_targets(
+                &valid_release_targets
+                    .replace("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")
+            )
+            .is_err()
+        );
+        assert!(
+            validate_release_workflow_rust_targets(&format!(
+                "{valid_release_targets}          - rust_target: aarch64-unknown-linux-gnu\n"
+            ))
+            .is_err()
         );
     }
 
