@@ -67,7 +67,7 @@ npm run build:app
 - Git
 
 ## 開発コマンド
-### フロントエンド（Vite / Vitest / Biome）
+### フロントエンド（Vite / Vitest / Biome / Stylelint / Prettier）
 ```bash
 # フロントエンド開発サーバーを起動（Vite）
 npm run dev
@@ -81,20 +81,28 @@ npm test
 # ユニットテストをウォッチモードで実行（Vitest）
 npm run test:watch
 
-# Lint・Format・Import 整理を一括チェック（Biome）
+# Lint・Format・Import 整理を一括チェック（Biome + Stylelint / Prettier）
 npm run check
 
-# Lint・Format・Import 整理の自動修正を適用（Biome）
+# Lint・Format・Import 整理の自動修正を適用（Biome + Stylelint / Prettier）
 npm run check:fix
 
-# Lint チェックを実行（Biome）
+# Lint チェックを実行（Biome + Stylelint）
 npm run lint
 
-# コードフォーマットを適用（Biome）
+# SCSS の Lint チェック・自動修正を実行（Stylelint）
+npm run lint:scss
+npm run lint:scss:fix
+
+# コードフォーマットを適用（Biome + Prettier）
 npm run format
 
-# コードフォーマットをチェック（Biome）
+# コードフォーマットをチェック（Biome + Prettier）
 npm run format:check
+
+# SCSS のフォーマット適用・チェックを実行（Prettier）
+npm run format:scss
+npm run format:scss:check
 
 # TypeScript 型チェック（tsc --noEmit）およびフロントエンドビルド（Vite）
 npm run build
