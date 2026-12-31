@@ -1,5 +1,5 @@
-@use 'sass:meta';
-@use './variables' as vars;
+@use "sass:meta";
+@use "./variables" as vars;
 
 :root,
 :root[data-theme="kaya"] {
@@ -12,7 +12,7 @@
     #e9dcc8 55%,
     #dfd0b8 100%
   );
-  --shogi-header-bg: rgba(252, 248, 240, 0.85);
+  --shogi-header-bg: rgb(252 248 240 / 85%);
   --shogi-header-border: #cbb79a;
   --shogi-header-text: #2c2015;
   --shogi-turn-badge-bg: #2c2015;
@@ -29,27 +29,27 @@
   --shogi-board-wood-grain:
     repeating-linear-gradient(
       90deg,
-      rgba(139, 90, 32, 0.04) 0px,
-      rgba(139, 90, 32, 0.04) 2px,
+      rgb(139 90 32 / 4%) 0px,
+      rgb(139 90 32 / 4%) 2px,
       transparent 2px,
       transparent 9px
     ),
     repeating-linear-gradient(
       178deg,
-      rgba(110, 68, 22, 0.03) 0px,
-      rgba(110, 68, 22, 0.03) 1px,
+      rgb(110 68 22 / 3%) 0px,
+      rgb(110 68 22 / 3%) 1px,
       transparent 1px,
       transparent 18px
     ),
     linear-gradient(
       135deg,
-      rgba(255, 241, 212, 0.35) 0%,
-      rgba(176, 126, 56, 0.16) 100%
+      rgb(255 241 212 / 35%) 0%,
+      rgb(176 126 56 / 16%) 100%
     );
   --shogi-board-border: #5a3d1c;
   --shogi-board-shadow:
-    0 12px 28px rgba(46, 30, 12, 0.28), 0 3px 8px rgba(46, 30, 12, 0.2),
-    inset 0 1px 0 rgba(255, 245, 220, 0.45);
+    0 12px 28px rgb(46 30 12 / 28%), 0 3px 8px rgb(46 30 12 / 20%),
+    inset 0 1px 0 rgb(255 245 220 / 45%);
   --shogi-grid-line: #3b2814;
   --shogi-star-color: #2f1f0e;
   --shogi-coord-text: #3b2814;
@@ -58,7 +58,7 @@
   --shogi-piece-fill: #f6e1b2;
   --shogi-piece-fill-highlight: #fcf0cf;
   --shogi-piece-stroke: #6e4e26;
-  --shogi-piece-shadow: drop-shadow(0 2px 2px rgba(42, 26, 10, 0.32));
+  --shogi-piece-shadow: drop-shadow(0 2px 2px rgb(42 26 10 / 32%));
   --shogi-piece-text: #1c130b;
   --shogi-piece-promoted-text: #b8251e;
   --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
@@ -66,24 +66,24 @@
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #dec08e 0%, #c9a165 100%);
   --shogi-stand-border: #6c4b25;
-  --shogi-stand-header-border: rgba(90, 61, 28, 0.35);
+  --shogi-stand-header-border: rgb(90 61 28 / 35%);
   --shogi-stand-shadow:
-    0 8px 18px rgba(46, 30, 12, 0.2), inset 0 1px 0 rgba(255, 245, 220, 0.4);
-  --shogi-stand-active-ring: 0 0 0 3px rgba(184, 37, 30, 0.35);
+    0 8px 18px rgb(46 30 12 / 20%), inset 0 1px 0 rgb(255 245 220 / 40%);
+  --shogi-stand-active-ring: 0 0 0 3px rgb(184 37 30 / 35%);
   --shogi-stand-title-text: #2c1e10;
   --shogi-stand-empty-text: #5f4528;
   --shogi-stand-count-bg: #2c1e10;
   --shogi-stand-count-text: #fcf8f0;
-  --shogi-stand-piece-selected-bg: rgba(255, 241, 168, 0.7);
+  --shogi-stand-piece-selected-bg: rgb(255 241 168 / 70%);
   --shogi-stand-piece-selected-ring: 0 0 0 2px #b85d19;
 
   /* 盤面インタラクション・ガイド・ハイライト */
-  --shogi-cell-selected-bg: rgba(255, 224, 115, 0.58);
-  --shogi-cell-last-move-bg: rgba(246, 178, 86, 0.42);
-  --shogi-cell-hover-bg: rgba(255, 245, 200, 0.28);
-  --shogi-guide-dot: rgba(44, 94, 52, 0.72);
-  --shogi-guide-capture-bg: rgba(184, 37, 30, 0.16);
-  --shogi-guide-capture-ring: rgba(184, 37, 30, 0.68);
+  --shogi-cell-selected-bg: rgb(255 224 115 / 58%);
+  --shogi-cell-last-move-bg: rgb(246 178 86 / 42%);
+  --shogi-cell-hover-bg: rgb(255 245 200 / 28%);
+  --shogi-guide-dot: rgb(44 94 52 / 72%);
+  --shogi-guide-capture-bg: rgb(184 37 30 / 16%);
+  --shogi-guide-capture-ring: rgb(184 37 30 / 68%);
   --shogi-focus-ring: #2c5e9e;
   --shogi-board-focus-ring: var(--shogi-focus-ring);
 
@@ -106,14 +106,14 @@
   --shogi-banner-text: #fcf8f0;
 
   /* 成り選択ダイアログ */
-  --shogi-dialog-backdrop: rgba(28, 19, 11, 0.52);
+  --shogi-dialog-backdrop: rgb(28 19 11 / 52%);
   --shogi-dialog-bg: #fcf8f0;
   --shogi-dialog-border: #6c4b25;
-  --shogi-dialog-shadow: 0 18px 40px rgba(28, 19, 11, 0.35);
+  --shogi-dialog-shadow: 0 18px 40px rgb(28 19 11 / 35%);
   --shogi-dialog-text: #2c2015;
 
   /* 棋譜パネル・再生中バッジ・ファイル通知 */
-  --shogi-kifu-bg: rgba(252, 248, 240, 0.92);
+  --shogi-kifu-bg: rgb(252 248 240 / 92%);
   --shogi-kifu-header-bg: #efe3cf;
   --shogi-kifu-border: #6c4b25;
   --shogi-kifu-row-hover-bg: #f3e8d6;
@@ -127,7 +127,7 @@
   --shogi-notice-error-bg: #fff1ef;
   --shogi-notice-error-border: #d9827b;
   --shogi-notice-error-text: #8f1d18;
-  --shogi-notice-close-hover-bg: rgba(0, 0, 0, 0.08);
+  --shogi-notice-close-hover-bg: rgb(0 0 0 / 8%);
 }
 
 :root[data-theme="shiraki"] {
@@ -140,7 +140,7 @@
     #f2eee6 58%,
     #e6dfd3 100%
   );
-  --shogi-header-bg: rgba(255, 254, 251, 0.9);
+  --shogi-header-bg: rgb(255 254 251 / 90%);
   --shogi-header-border: #d5cbb9;
   --shogi-header-text: #2b241d;
   --shogi-turn-badge-bg: #362c22;
@@ -157,36 +157,36 @@
   --shogi-board-wood-grain:
     repeating-linear-gradient(
       90deg,
-      rgba(130, 102, 68, 0.03) 0px,
-      rgba(130, 102, 68, 0.03) 2px,
+      rgb(130 102 68 / 3%) 0px,
+      rgb(130 102 68 / 3%) 2px,
       transparent 2px,
       transparent 11px
     ),
     repeating-linear-gradient(
       179deg,
-      rgba(120, 94, 62, 0.025) 0px,
-      rgba(120, 94, 62, 0.025) 1px,
+      rgb(120 94 62 / 2.5%) 0px,
+      rgb(120 94 62 / 2.5%) 1px,
       transparent 1px,
       transparent 22px
     ),
     linear-gradient(
       135deg,
-      rgba(255, 252, 244, 0.5) 0%,
-      rgba(196, 169, 130, 0.14) 100%
+      rgb(255 252 244 / 50%) 0%,
+      rgb(196 169 130 / 14%) 100%
     );
   --shogi-board-border: #8b7355;
   --shogi-board-shadow:
-    0 12px 28px rgba(64, 50, 34, 0.16), 0 3px 8px rgba(64, 50, 34, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    0 12px 28px rgb(64 50 34 / 16%), 0 3px 8px rgb(64 50 34 / 12%),
+    inset 0 1px 0 rgb(255 255 255 / 72%);
   --shogi-grid-line: #443627;
   --shogi-star-color: #382b1e;
   --shogi-coord-text: #382b1e;
 
   /* 駒（明るい楓・白木調） */
   --shogi-piece-fill: #fffaf0;
-  --shogi-piece-fill-highlight: #ffffff;
+  --shogi-piece-fill-highlight: #fff;
   --shogi-piece-stroke: #7c6345;
-  --shogi-piece-shadow: drop-shadow(0 2px 2px rgba(64, 48, 30, 0.22));
+  --shogi-piece-shadow: drop-shadow(0 2px 2px rgb(64 48 30 / 22%));
   --shogi-piece-text: #191613;
   --shogi-piece-promoted-text: #c41e24;
   --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
@@ -194,24 +194,24 @@
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #efe4d0 0%, #e1d0b4 100%);
   --shogi-stand-border: #8b7355;
-  --shogi-stand-header-border: rgba(96, 78, 56, 0.28);
+  --shogi-stand-header-border: rgb(96 78 56 / 28%);
   --shogi-stand-shadow:
-    0 8px 18px rgba(64, 50, 34, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  --shogi-stand-active-ring: 0 0 0 3px rgba(196, 30, 36, 0.3);
+    0 8px 18px rgb(64 50 34 / 12%), inset 0 1px 0 rgb(255 255 255 / 65%);
+  --shogi-stand-active-ring: 0 0 0 3px rgb(196 30 36 / 30%);
   --shogi-stand-title-text: #2b241d;
   --shogi-stand-empty-text: #665848;
   --shogi-stand-count-bg: #362c22;
   --shogi-stand-count-text: #fbfaf7;
-  --shogi-stand-piece-selected-bg: rgba(255, 232, 138, 0.72);
+  --shogi-stand-piece-selected-bg: rgb(255 232 138 / 72%);
   --shogi-stand-piece-selected-ring: 0 0 0 2px #b85d19;
 
   /* 盤面インタラクション・ガイド・ハイライト */
-  --shogi-cell-selected-bg: rgba(255, 219, 102, 0.52);
-  --shogi-cell-last-move-bg: rgba(235, 180, 102, 0.36);
-  --shogi-cell-hover-bg: rgba(255, 255, 255, 0.45);
-  --shogi-guide-dot: rgba(34, 104, 62, 0.76);
-  --shogi-guide-capture-bg: rgba(196, 30, 36, 0.14);
-  --shogi-guide-capture-ring: rgba(196, 30, 36, 0.72);
+  --shogi-cell-selected-bg: rgb(255 219 102 / 52%);
+  --shogi-cell-last-move-bg: rgb(235 180 102 / 36%);
+  --shogi-cell-hover-bg: rgb(255 255 255 / 45%);
+  --shogi-guide-dot: rgb(34 104 62 / 76%);
+  --shogi-guide-capture-bg: rgb(196 30 36 / 14%);
+  --shogi-guide-capture-ring: rgb(196 30 36 / 72%);
   --shogi-focus-ring: #255a9c;
   --shogi-board-focus-ring: var(--shogi-focus-ring);
 
@@ -234,14 +234,14 @@
   --shogi-banner-text: #fbfaf7;
 
   /* 成り選択ダイアログ */
-  --shogi-dialog-backdrop: rgba(43, 36, 29, 0.44);
+  --shogi-dialog-backdrop: rgb(43 36 29 / 44%);
   --shogi-dialog-bg: #fffefb;
   --shogi-dialog-border: #8b7355;
-  --shogi-dialog-shadow: 0 18px 40px rgba(43, 36, 29, 0.24);
+  --shogi-dialog-shadow: 0 18px 40px rgb(43 36 29 / 24%);
   --shogi-dialog-text: #2b241d;
 
   /* 棋譜パネル・再生中バッジ・ファイル通知 */
-  --shogi-kifu-bg: rgba(255, 254, 251, 0.94);
+  --shogi-kifu-bg: rgb(255 254 251 / 94%);
   --shogi-kifu-header-bg: #f1eadf;
   --shogi-kifu-border: #8b7355;
   --shogi-kifu-row-hover-bg: #f4eee4;
@@ -255,7 +255,7 @@
   --shogi-notice-error-bg: #fff1ef;
   --shogi-notice-error-border: #d9827b;
   --shogi-notice-error-text: #961d19;
-  --shogi-notice-close-hover-bg: rgba(0, 0, 0, 0.08);
+  --shogi-notice-close-hover-bg: rgb(0 0 0 / 8%);
 }
 
 :root[data-theme="dark"] {
@@ -268,7 +268,7 @@
     #191512 58%,
     #110f0d 100%
   );
-  --shogi-header-bg: rgba(32, 28, 24, 0.92);
+  --shogi-header-bg: rgb(32 28 24 / 92%);
   --shogi-header-border: #4a3d31;
   --shogi-header-text: #efe6d8;
   --shogi-turn-badge-bg: #e8d5b5;
@@ -285,27 +285,23 @@
   --shogi-board-wood-grain:
     repeating-linear-gradient(
       90deg,
-      rgba(255, 224, 178, 0.03) 0px,
-      rgba(255, 224, 178, 0.03) 2px,
+      rgb(255 224 178 / 3%) 0px,
+      rgb(255 224 178 / 3%) 2px,
       transparent 2px,
       transparent 10px
     ),
     repeating-linear-gradient(
       178deg,
-      rgba(0, 0, 0, 0.08) 0px,
-      rgba(0, 0, 0, 0.08) 1px,
+      rgb(0 0 0 / 8%) 0px,
+      rgb(0 0 0 / 8%) 1px,
       transparent 1px,
       transparent 18px
     ),
-    linear-gradient(
-      135deg,
-      rgba(235, 200, 148, 0.08) 0%,
-      rgba(16, 10, 6, 0.24) 100%
-    );
+    linear-gradient(135deg, rgb(235 200 148 / 8%) 0%, rgb(16 10 6 / 24%) 100%);
   --shogi-board-border: #6f563d;
   --shogi-board-shadow:
-    0 14px 32px rgba(0, 0, 0, 0.56), 0 4px 10px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 232, 198, 0.12);
+    0 14px 32px rgb(0 0 0 / 56%), 0 4px 10px rgb(0 0 0 / 40%),
+    inset 0 1px 0 rgb(255 232 198 / 12%);
   --shogi-grid-line: #cfb48c;
   --shogi-star-color: #dfc6a0;
   --shogi-coord-text: #e4d2b5;
@@ -314,7 +310,7 @@
   --shogi-piece-fill: #e6cfa4;
   --shogi-piece-fill-highlight: #f2e1be;
   --shogi-piece-stroke: #26190d;
-  --shogi-piece-shadow: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.58));
+  --shogi-piece-shadow: drop-shadow(0 2px 3px rgb(0 0 0 / 58%));
   --shogi-piece-text: #1a120b;
   --shogi-piece-promoted-text: #a81d18;
   --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
@@ -322,24 +318,24 @@
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #36291e 0%, #291e15 100%);
   --shogi-stand-border: #6f563d;
-  --shogi-stand-header-border: rgba(228, 210, 181, 0.22);
+  --shogi-stand-header-border: rgb(228 210 181 / 22%);
   --shogi-stand-shadow:
-    0 10px 22px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 232, 198, 0.1);
-  --shogi-stand-active-ring: 0 0 0 3px rgba(245, 196, 75, 0.42);
+    0 10px 22px rgb(0 0 0 / 44%), inset 0 1px 0 rgb(255 232 198 / 10%);
+  --shogi-stand-active-ring: 0 0 0 3px rgb(245 196 75 / 42%);
   --shogi-stand-title-text: #efe6d8;
   --shogi-stand-empty-text: #bfb09a;
   --shogi-stand-count-bg: #e8d5b5;
   --shogi-stand-count-text: #1c1610;
-  --shogi-stand-piece-selected-bg: rgba(245, 196, 75, 0.28);
+  --shogi-stand-piece-selected-bg: rgb(245 196 75 / 28%);
   --shogi-stand-piece-selected-ring: 0 0 0 2px #f5c44b;
 
   /* 盤面インタラクション・ガイド・ハイライト */
-  --shogi-cell-selected-bg: rgba(245, 196, 75, 0.38);
-  --shogi-cell-last-move-bg: rgba(224, 152, 67, 0.28);
-  --shogi-cell-hover-bg: rgba(255, 238, 200, 0.14);
-  --shogi-guide-dot: rgba(134, 224, 163, 0.82);
-  --shogi-guide-capture-bg: rgba(252, 129, 118, 0.22);
-  --shogi-guide-capture-ring: rgba(252, 129, 118, 0.85);
+  --shogi-cell-selected-bg: rgb(245 196 75 / 38%);
+  --shogi-cell-last-move-bg: rgb(224 152 67 / 28%);
+  --shogi-cell-hover-bg: rgb(255 238 200 / 14%);
+  --shogi-guide-dot: rgb(134 224 163 / 82%);
+  --shogi-guide-capture-bg: rgb(252 129 118 / 22%);
+  --shogi-guide-capture-ring: rgb(252 129 118 / 85%);
   --shogi-focus-ring: #6fb1ff;
   --shogi-board-focus-ring: #a3d1ff;
 
@@ -362,14 +358,14 @@
   --shogi-banner-text: #1c1610;
 
   /* 成り選択ダイアログ */
-  --shogi-dialog-backdrop: rgba(8, 6, 5, 0.68);
+  --shogi-dialog-backdrop: rgb(8 6 5 / 68%);
   --shogi-dialog-bg: #26201b;
   --shogi-dialog-border: #6f563d;
-  --shogi-dialog-shadow: 0 20px 44px rgba(0, 0, 0, 0.62);
+  --shogi-dialog-shadow: 0 20px 44px rgb(0 0 0 / 62%);
   --shogi-dialog-text: #efe6d8;
 
   /* 棋譜パネル・再生中バッジ・ファイル通知 */
-  --shogi-kifu-bg: rgba(34, 29, 24, 0.94);
+  --shogi-kifu-bg: rgb(34 29 24 / 94%);
   --shogi-kifu-header-bg: #2d2620;
   --shogi-kifu-border: #6f563d;
   --shogi-kifu-row-hover-bg: #3a3129;
@@ -383,7 +379,7 @@
   --shogi-notice-error-bg: #3b1d1b;
   --shogi-notice-error-border: #9e4b45;
   --shogi-notice-error-text: #ffd4d1;
-  --shogi-notice-close-hover-bg: rgba(255, 255, 255, 0.12);
+  --shogi-notice-close-hover-bg: rgb(255 255 255 / 12%);
 }
 
 :root[data-theme="green"] {
@@ -396,7 +392,7 @@
     #dde8e0 58%,
     #cfded4 100%
   );
-  --shogi-header-bg: rgba(246, 250, 247, 0.9);
+  --shogi-header-bg: rgb(246 250 247 / 90%);
   --shogi-header-border: #adc3b4;
   --shogi-header-text: #1a2c22;
   --shogi-turn-badge-bg: #1e4230;
@@ -413,27 +409,23 @@
   --shogi-board-wood-grain:
     radial-gradient(
       circle at 25% 20%,
-      rgba(255, 255, 255, 0.06) 0%,
+      rgb(255 255 255 / 6%) 0%,
       transparent 60%
     ),
-    linear-gradient(
-      135deg,
-      rgba(232, 248, 238, 0.08) 0%,
-      rgba(12, 34, 22, 0.16) 100%
-    );
+    linear-gradient(135deg, rgb(232 248 238 / 8%) 0%, rgb(12 34 22 / 16%) 100%);
   --shogi-board-border: #13281d;
   --shogi-board-shadow:
-    0 12px 28px rgba(18, 42, 28, 0.3), 0 3px 8px rgba(18, 42, 28, 0.22),
-    inset 0 1px 0 rgba(220, 240, 226, 0.22);
+    0 12px 28px rgb(18 42 28 / 30%), 0 3px 8px rgb(18 42 28 / 22%),
+    inset 0 1px 0 rgb(220 240 226 / 22%);
   --shogi-grid-line: #dfece3;
   --shogi-star-color: #eef6f0;
   --shogi-coord-text: #edf5ef;
 
   /* 駒（高コントラスト明色黄楊・黒文字・鮮朱成駒） */
   --shogi-piece-fill: #fbf3da;
-  --shogi-piece-fill-highlight: #ffffff;
+  --shogi-piece-fill-highlight: #fff;
   --shogi-piece-stroke: #382918;
-  --shogi-piece-shadow: drop-shadow(0 2px 3px rgba(10, 26, 17, 0.42));
+  --shogi-piece-shadow: drop-shadow(0 2px 3px rgb(10 26 17 / 42%));
   --shogi-piece-text: #121212;
   --shogi-piece-promoted-text: #c11c1c;
   --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
@@ -441,26 +433,26 @@
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #d7e5db 0%, #c1d5c7 100%);
   --shogi-stand-border: #2a543e;
-  --shogi-stand-header-border: rgba(30, 66, 48, 0.28);
+  --shogi-stand-header-border: rgb(30 66 48 / 28%);
   --shogi-stand-shadow:
-    0 8px 18px rgba(18, 42, 28, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.48);
-  --shogi-stand-active-ring: 0 0 0 3px rgba(193, 28, 28, 0.36);
+    0 8px 18px rgb(18 42 28 / 18%), inset 0 1px 0 rgb(255 255 255 / 48%);
+  --shogi-stand-active-ring: 0 0 0 3px rgb(193 28 28 / 36%);
   --shogi-stand-title-text: #182b20;
   --shogi-stand-empty-text: #3f5b4a;
   --shogi-stand-count-bg: #1e4230;
   --shogi-stand-count-text: #f4faf6;
-  --shogi-stand-piece-selected-bg: rgba(255, 226, 94, 0.62);
+  --shogi-stand-piece-selected-bg: rgb(255 226 94 / 62%);
   --shogi-stand-piece-selected-ring: 0 0 0 2px #c26a0a;
 
   /* 盤面インタラクション・ガイド・ハイライト */
-  --shogi-cell-selected-bg: rgba(255, 224, 88, 0.44);
-  --shogi-cell-last-move-bg: rgba(164, 235, 190, 0.3);
-  --shogi-cell-hover-bg: rgba(235, 252, 240, 0.18);
-  --shogi-guide-dot: rgba(255, 244, 179, 0.9);
-  --shogi-guide-capture-bg: rgba(255, 150, 143, 0.24);
-  --shogi-guide-capture-ring: rgba(255, 150, 143, 0.92);
+  --shogi-cell-selected-bg: rgb(255 224 88 / 44%);
+  --shogi-cell-last-move-bg: rgb(164 235 190 / 30%);
+  --shogi-cell-hover-bg: rgb(235 252 240 / 18%);
+  --shogi-guide-dot: rgb(255 244 179 / 90%);
+  --shogi-guide-capture-bg: rgb(255 150 143 / 24%);
+  --shogi-guide-capture-ring: rgb(255 150 143 / 92%);
   --shogi-focus-ring: #1b5e9e;
-  --shogi-board-focus-ring: #ffffff;
+  --shogi-board-focus-ring: #fff;
 
   /* ステータスバッジ・操作ボタン */
   --shogi-ply-badge-bg: #dce8df;
@@ -481,14 +473,14 @@
   --shogi-banner-text: #f4faf6;
 
   /* 成り選択ダイアログ */
-  --shogi-dialog-backdrop: rgba(14, 30, 22, 0.56);
+  --shogi-dialog-backdrop: rgb(14 30 22 / 56%);
   --shogi-dialog-bg: #f6faf7;
   --shogi-dialog-border: #2a543e;
-  --shogi-dialog-shadow: 0 18px 40px rgba(14, 30, 22, 0.36);
+  --shogi-dialog-shadow: 0 18px 40px rgb(14 30 22 / 36%);
   --shogi-dialog-text: #1a2c22;
 
   /* 棋譜パネル・再生中バッジ・ファイル通知 */
-  --shogi-kifu-bg: rgba(246, 250, 247, 0.94);
+  --shogi-kifu-bg: rgb(246 250 247 / 94%);
   --shogi-kifu-header-bg: #e1ede5;
   --shogi-kifu-border: #2a543e;
   --shogi-kifu-row-hover-bg: #e7f1ea;
@@ -502,5 +494,5 @@
   --shogi-notice-error-bg: #fff1ef;
   --shogi-notice-error-border: #d9827b;
   --shogi-notice-error-text: #8f1d18;
-  --shogi-notice-close-hover-bg: rgba(0, 0, 0, 0.08);
+  --shogi-notice-close-hover-bg: rgb(0 0 0 / 8%);
 }

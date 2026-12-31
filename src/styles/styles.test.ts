@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as prettier from 'prettier';
 import * as sass from 'sass-embedded';
+import stylelint from 'stylelint';
 import { describe, expect, it } from 'vitest';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -33,6 +35,7 @@ const ENTRY_SCSS_FILES = [
 
 interface PackageJsonShape {
   readonly devDependencies?: Readonly<Record<string, string>>;
+  readonly scripts?: Readonly<Record<string, string>>;
 }
 
 interface BiomeConfigShape {
@@ -119,7 +122,7 @@ function stripSassComments(source: string): string {
 
 function hasDeprecatedAtImport(source: string): boolean {
   const withoutComments = stripSassComments(source);
-  return /(^|[^\w-])@import\b/m.test(withoutComments);
+  return /(^|[^\w-])@import\b/im.test(withoutComments);
 }
 
 function compileScssWithoutWarnings(relativePath: string): string {
@@ -185,18 +188,149 @@ describe('SCSS 移行構成とコンパイル整合性', () => {
     ).toBe(false);
     expect(hasDeprecatedAtImport(`@import './styles/theme';\n`)).toBe(true);
     expect(hasDeprecatedAtImport(`  @import "foo.scss";`)).toBe(true);
+    expect(hasDeprecatedAtImport(`@IMPORT "foo.scss";`)).toBe(true);
   });
 
-  it('package.json に sass-embedded が登録され、biome.json で .scss が除外されている', () => {
+  it('package.json に SCSS 用ツールが登録・統合され、biome.json で .scss が除外されている', () => {
     const packageJson = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'),
     ) as PackageJsonShape;
     expect(packageJson.devDependencies?.['sass-embedded']).toBeDefined();
+    expect(packageJson.devDependencies?.['stylelint']).toBeDefined();
+    expect(
+      packageJson.devDependencies?.['stylelint-config-standard-scss'],
+    ).toBeDefined();
+    expect(packageJson.devDependencies?.['prettier']).toBeDefined();
+
+    expect(packageJson.scripts?.['lint:scss']).toContain('stylelint');
+    expect(packageJson.scripts?.['lint:scss:fix']).toContain('stylelint');
+    expect(packageJson.scripts?.['format:scss']).toContain('prettier');
+    expect(packageJson.scripts?.['format:scss:check']).toContain('prettier');
+    expect(packageJson.scripts?.['lint']).toContain('lint:scss');
+    expect(packageJson.scripts?.['format']).toContain('format:scss');
+    expect(packageJson.scripts?.['format:check']).toContain(
+      'format:scss:check',
+    );
+    expect(packageJson.scripts?.['check']).toContain('lint:scss');
+    expect(packageJson.scripts?.['check']).toContain('format:scss:check');
+    expect(packageJson.scripts?.['check:fix']).toContain('lint:scss:fix');
+    expect(packageJson.scripts?.['check:fix']).toContain('format:scss');
 
     const biomeConfig = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, 'biome.json'), 'utf8'),
     ) as BiomeConfigShape;
     expect(biomeConfig.files?.includes).toContain('!**/*.scss');
+  });
+
+  it('.prettierignore が .scss のみを許可し Biome 管理対象および除外ディレクトリを無視している', async () => {
+    const ignorePath = path.join(ROOT_DIR, '.prettierignore');
+
+    for (const scssPath of [
+      'src/index.scss',
+      'src/styles/_variables.scss',
+      'src/components/ShogiBoard.scss',
+    ]) {
+      const info = await prettier.getFileInfo(path.join(ROOT_DIR, scssPath), {
+        ignorePath,
+      });
+      expect(info.ignored, `${scssPath} should not be ignored`).toBe(false);
+    }
+
+    for (const ignoredPath of [
+      'src/App.tsx',
+      'package.json',
+      'biome.json',
+      '.prettierrc.json',
+      'stylelint.config.mjs',
+      'README.md',
+      'index.html',
+      'node_modules/pkg/example.scss',
+      'dist/example.scss',
+      'src-tauri/example.scss',
+      '.agents/example.scss',
+      '.git/example.scss',
+    ]) {
+      const info = await prettier.getFileInfo(
+        path.join(ROOT_DIR, ignoredPath),
+        { ignorePath },
+      );
+      expect(info.ignored, `${ignoredPath} should be ignored`).toBe(true);
+    }
+  });
+
+  it('全 .scss ファイルが Stylelint と Prettier をエラー・警告ゼロで通過する', async () => {
+    const lintResult = await stylelint.lint({
+      cwd: ROOT_DIR,
+      files: 'src/**/*.scss',
+    });
+    expect(lintResult.errored).toBe(false);
+    for (const result of lintResult.results) {
+      expect(
+        result.warnings,
+        `Stylelint warnings in ${result.source ?? 'unknown'}`,
+      ).toEqual([]);
+    }
+
+    for (const relativePath of EXPECTED_SCSS_FILES) {
+      const filepath = path.join(ROOT_DIR, relativePath);
+      const content = fs.readFileSync(filepath, 'utf8');
+      const config = await prettier.resolveConfig(filepath);
+      const isFormatted = await prettier.check(content, {
+        ...config,
+        filepath,
+      });
+      expect(isFormatted, `${relativePath} should be Prettier-formatted`).toBe(
+        true,
+      );
+    }
+  });
+
+  it('Stylelint が非推奨 @import や BEM 規約外クラス名（ネスト展開後を含む）を検出し、Prettier が未整形 SCSS を検出する', async () => {
+    for (const importCode of [
+      '@import "./variables";\n',
+      '@IMPORT "./variables";\n',
+    ]) {
+      const importResult = await stylelint.lint({
+        cwd: ROOT_DIR,
+        code: importCode,
+        codeFilename: path.join(SRC_DIR, 'bad-import.scss'),
+      });
+      expect(importResult.errored).toBe(true);
+      expect(
+        importResult.results.flatMap((result) =>
+          result.warnings.map((warning) => warning.rule),
+        ),
+      ).toContain('at-rule-disallowed-list');
+    }
+
+    for (const invalidClassCode of [
+      '.invalidCamelCase {\n  color: red;\n}\n',
+      '.valid-block {\n  &__invalidCamel {\n    color: red;\n  }\n}\n',
+      '.valid-block {\n  &__elem-one {\n    &__elem-two {\n      color: red;\n    }\n  }\n}\n',
+    ]) {
+      const classPatternResult = await stylelint.lint({
+        cwd: ROOT_DIR,
+        code: invalidClassCode,
+        codeFilename: path.join(SRC_DIR, 'bad-class.scss'),
+      });
+      expect(classPatternResult.errored).toBe(true);
+      expect(
+        classPatternResult.results.flatMap((result) =>
+          result.warnings.map((warning) => warning.rule),
+        ),
+      ).toContain('scss/selector-class-pattern');
+    }
+
+    const samplePath = path.join(SRC_DIR, 'index.scss');
+    const config = await prettier.resolveConfig(samplePath);
+    const isFormatted = await prettier.check(
+      '.app-shell{display:flex;   color:red;}',
+      {
+        ...config,
+        filepath: samplePath,
+      },
+    );
+    expect(isFormatted).toBe(false);
   });
 
   it('全エントリ .scss が警告なしでコンパイルされ、主要 BEM セレクタ・4 テーマ・レスポンシブ定義を保持している', () => {

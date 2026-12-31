@@ -1,6 +1,6 @@
-@use './styles/variables' as vars;
-@use './styles/mixins' as mixins;
-@use './styles/theme';
+@use "./styles/variables" as vars;
+@use "./styles/mixins" as mixins;
+@use "./styles/theme";
 
 * {
   box-sizing: border-box;
@@ -142,6 +142,7 @@ body {
   padding: 5px 8px;
   border-radius: 6px;
   border: 1px solid var(--shogi-button-border);
+
   // ネイティブ select の矢印表示を消さないよう background-color を使用する
   background-color: var(--shogi-button-bg);
   color: var(--shogi-button-text);

@@ -1,5 +1,5 @@
-@use '../styles/variables' as vars;
-@use '../styles/mixins' as mixins;
+@use "../styles/variables" as vars;
+@use "../styles/mixins" as mixins;
 
 .shogi-board-frame {
   --shogi-coord-size: clamp(18px, 2.4vh, 24px);
@@ -44,8 +44,7 @@
     height: var(--shogi-coord-size);
     margin-right: var(--shogi-coord-size);
     padding-inline: var(--shogi-grid-border-width);
-    align-items: center;
-    justify-items: center;
+    place-items: center center;
   }
 
   &__body {
@@ -94,15 +93,16 @@
         -2px,
         var(--shogi-board-focus-ring, var(--shogi-focus-ring))
       );
+
       z-index: 3;
     }
 
     &:not(
-      :disabled,
-      .shogi-board__cell--selected,
-      .shogi-board__cell--capture-target,
-      .shogi-board__cell--last-move
-    ):hover {
+        :disabled,
+        .shogi-board__cell--selected,
+        .shogi-board__cell--capture-target,
+        .shogi-board__cell--last-move
+      ):hover {
       background-color: var(--shogi-cell-hover-bg);
     }
 
@@ -147,8 +147,7 @@
     width: var(--shogi-coord-size);
     height: var(--shogi-board-height);
     padding-block: var(--shogi-grid-border-width);
-    align-items: center;
-    justify-items: center;
+    place-items: center center;
     flex-shrink: 0;
   }
 
