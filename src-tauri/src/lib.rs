@@ -131,6 +131,180 @@ mod tests {
         }
     }
 
+    #[derive(Debug, serde::Deserialize, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    struct RustToolchainFile {
+        toolchain: RustToolchainConfig,
+    }
+
+    #[derive(Debug, serde::Deserialize, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    struct RustToolchainConfig {
+        channel: String,
+        components: Vec<String>,
+        profile: String,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct CiRustToolchainStep {
+        channel: String,
+        toolchain_override: Option<String>,
+        components: Vec<String>,
+    }
+
+    fn parse_rust_toolchain_config(raw: &str) -> Result<RustToolchainConfig, String> {
+        let parsed: RustToolchainFile = toml::from_str(raw)
+            .map_err(|err| format!("failed to parse rust-toolchain.toml: {err}"))?;
+        let config = parsed.toolchain;
+
+        if config.channel.trim().is_empty() {
+            return Err("rust-toolchain.toml channel must not be empty".to_string());
+        }
+        if config.profile.trim().is_empty() {
+            return Err("rust-toolchain.toml profile must not be empty".to_string());
+        }
+
+        let mut seen = HashSet::new();
+        for component in &config.components {
+            if !seen.insert(component.as_str()) {
+                return Err(format!(
+                    "duplicate component in rust-toolchain.toml: {component}"
+                ));
+            }
+        }
+        Ok(config)
+    }
+
+    fn is_strict_semver(version: &str) -> bool {
+        let parts: Vec<&str> = version.split('.').collect();
+        parts.len() == 3
+            && parts.iter().all(|part| {
+                !part.is_empty()
+                    && part.bytes().all(|b| b.is_ascii_digit())
+                    && (part.len() == 1 || !part.starts_with('0'))
+            })
+    }
+
+    fn normalize_msrv_to_three_components(msrv: &str) -> Result<String, String> {
+        let parts: Vec<&str> = msrv.split('.').collect();
+        if !(parts.len() == 2 || parts.len() == 3) {
+            return Err(format!("MSRV must have 2 or 3 numeric components: {msrv}"));
+        }
+        for part in &parts {
+            part.parse::<u32>()
+                .map_err(|_| format!("MSRV component must be numeric: {msrv}"))?;
+        }
+        if parts.len() == 2 {
+            Ok(format!("{}.{}.0", parts[0], parts[1]))
+        } else {
+            Ok(msrv.to_string())
+        }
+    }
+
+    fn strip_yaml_scalar(value: &str) -> &str {
+        let without_comment = value.split('#').next().unwrap_or(value).trim();
+        without_comment
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| {
+                without_comment
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+            })
+            .unwrap_or(without_comment)
+    }
+
+    fn extract_ci_rust_toolchain_steps(ci_yaml: &str) -> Vec<CiRustToolchainStep> {
+        fn flush_step(lines: &[&str], steps: &mut Vec<CiRustToolchainStep>) {
+            let Some(channel) = lines.iter().find_map(|line| {
+                let trimmed = line.trim();
+                let after_uses = trimmed
+                    .strip_prefix("- ")
+                    .unwrap_or(trimmed)
+                    .strip_prefix("uses:")?;
+                let scalar = strip_yaml_scalar(after_uses);
+                scalar.strip_prefix("dtolnay/rust-toolchain@")
+            }) else {
+                return;
+            };
+
+            let mut toolchain_override = None;
+            let mut components = Vec::new();
+
+            for line in lines {
+                let trimmed = line.trim();
+                if let Some(value) = trimmed.strip_prefix("toolchain:") {
+                    let scalar = strip_yaml_scalar(value);
+                    if !scalar.is_empty() {
+                        toolchain_override = Some(scalar.to_string());
+                    }
+                } else if let Some(value) = trimmed.strip_prefix("components:") {
+                    let scalar = strip_yaml_scalar(value);
+                    components = scalar
+                        .split(',')
+                        .map(strip_yaml_scalar)
+                        .filter(|item| !item.is_empty())
+                        .map(ToOwned::to_owned)
+                        .collect();
+                }
+            }
+
+            steps.push(CiRustToolchainStep {
+                channel: channel.to_string(),
+                toolchain_override,
+                components,
+            });
+        }
+
+        let mut steps = Vec::new();
+        let mut current_step_indent: Option<usize> = None;
+        let mut current_step_lines: Vec<&str> = Vec::new();
+
+        for raw_line in ci_yaml.lines() {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let indent = raw_line.len() - raw_line.trim_start().len();
+            let is_list_item = trimmed.starts_with("- ");
+
+            if let Some(step_indent) = current_step_indent
+                && indent <= step_indent
+            {
+                flush_step(&current_step_lines, &mut steps);
+                current_step_lines.clear();
+                current_step_indent = None;
+            }
+
+            if is_list_item && current_step_indent.is_none() {
+                current_step_indent = Some(indent);
+                current_step_lines.push(raw_line);
+            } else if current_step_indent.is_some() {
+                current_step_lines.push(raw_line);
+            }
+        }
+        flush_step(&current_step_lines, &mut steps);
+
+        steps
+    }
+
+    fn extract_readme_rust_versions(readme: &str) -> Vec<&str> {
+        let mut versions = Vec::new();
+        for line in readme.lines() {
+            let mut rest = line;
+            while let Some(start_idx) = rest.find("Rust (") {
+                let after_prefix = &rest[start_idx + "Rust (".len()..];
+                if let Some(end_idx) = after_prefix.find("以上") {
+                    versions.push(after_prefix[..end_idx].trim());
+                    rest = &after_prefix[end_idx + "以上".len()..];
+                } else {
+                    break;
+                }
+            }
+        }
+        versions
+    }
+
     #[test]
     fn toolchain_and_manifest_rust_version_are_consistent() {
         let msrv = env!("CARGO_PKG_RUST_VERSION");
@@ -141,31 +315,220 @@ mod tests {
             .collect();
         assert!(parts.len() >= 2 && parts[0] == 1 && parts[1] >= 94);
 
-        let raw_toolchain = include_str!("../../rust-toolchain.toml");
-        let active_lines: Vec<&str> = raw_toolchain
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .collect();
+        let cargo_toml: toml::Value =
+            toml::from_str(include_str!("../Cargo.toml")).expect("Cargo.toml should be valid TOML");
+        let manifest_msrv = cargo_toml
+            .get("package")
+            .and_then(|pkg| pkg.get("rust-version"))
+            .and_then(toml::Value::as_str);
+        assert_eq!(manifest_msrv, Some(msrv));
 
+        let toolchain = parse_rust_toolchain_config(include_str!("../../rust-toolchain.toml"))
+            .expect("rust-toolchain.toml should match expected schema");
+        assert_eq!(toolchain.channel, "stable");
+        assert_eq!(toolchain.profile, "minimal");
+        let expected_components: HashSet<&str> = HashSet::from(["rustfmt", "clippy"]);
+        let actual_components: HashSet<&str> =
+            toolchain.components.iter().map(String::as_str).collect();
+        assert_eq!(actual_components, expected_components);
+
+        let ci_steps =
+            extract_ci_rust_toolchain_steps(include_str!("../../.github/workflows/ci.yml"));
         assert!(
-            active_lines.contains(&"[toolchain]"),
-            "rust-toolchain.toml must declare [toolchain] section"
+            !ci_steps.is_empty(),
+            "ci.yml must configure dtolnay/rust-toolchain"
         );
+        for step in &ci_steps {
+            assert_eq!(step.channel, toolchain.channel);
+            if let Some(override_channel) = &step.toolchain_override {
+                assert_eq!(override_channel, &toolchain.channel);
+            }
+            let step_components: HashSet<&str> =
+                step.components.iter().map(String::as_str).collect();
+            assert_eq!(
+                step.components.len(),
+                step_components.len(),
+                "ci.yml rust-toolchain components must not contain duplicates"
+            );
+            assert_eq!(step_components, expected_components);
+        }
+
+        let readme = include_str!("../../README.md");
+        let expected_readme_version =
+            normalize_msrv_to_three_components(msrv).expect("MSRV should normalize");
+        let readme_versions = extract_readme_rust_versions(readme);
         assert!(
-            active_lines.contains(&r#"channel = "stable""#),
-            "rust-toolchain.toml must set channel = \"stable\""
+            !readme_versions.is_empty(),
+            "README.md must document Rust minimum version"
         );
+        for version in readme_versions {
+            assert_eq!(version, expected_readme_version);
+        }
+
+        let toolchain_readme_lines: Vec<&str> = readme
+            .lines()
+            .filter(|line| line.contains("rust-toolchain.toml"))
+            .collect();
         assert!(
-            active_lines.contains(&r#"profile = "minimal""#),
-            "rust-toolchain.toml must set profile = \"minimal\""
+            !toolchain_readme_lines.is_empty(),
+            "README.md must mention rust-toolchain.toml"
         );
-        let components_line = active_lines
+        for line in toolchain_readme_lines {
+            assert!(line.contains(&format!("`{}`", toolchain.channel)));
+            for component in &toolchain.components {
+                assert!(line.contains(&format!("`{component}`")));
+            }
+        }
+    }
+
+    #[test]
+    fn app_versions_are_consistent_across_frontend_and_tauri_manifests() {
+        let expected_version = env!("CARGO_PKG_VERSION");
+        let expected_name = env!("CARGO_PKG_NAME");
+        assert!(
+            is_strict_semver(expected_version),
+            "CARGO_PKG_VERSION must be strict SemVer: {expected_version}"
+        );
+
+        let cargo_toml: toml::Value =
+            toml::from_str(include_str!("../Cargo.toml")).expect("Cargo.toml should be valid TOML");
+        assert_eq!(
+            cargo_toml
+                .get("package")
+                .and_then(|pkg| pkg.get("version"))
+                .and_then(toml::Value::as_str),
+            Some(expected_version)
+        );
+
+        let cargo_lock: toml::Value =
+            toml::from_str(include_str!("../Cargo.lock")).expect("Cargo.lock should be valid TOML");
+        let lock_versions: Vec<&str> = cargo_lock
+            .get("package")
+            .and_then(toml::Value::as_array)
+            .expect("Cargo.lock must contain [[package]] entries")
             .iter()
-            .copied()
-            .find(|line| line.starts_with("components"))
-            .expect("rust-toolchain.toml must specify components");
-        assert!(components_line.contains(r#""rustfmt""#));
-        assert!(components_line.contains(r#""clippy""#));
+            .filter(|pkg| pkg.get("name").and_then(toml::Value::as_str) == Some(expected_name))
+            .map(|pkg| {
+                pkg.get("version")
+                    .and_then(toml::Value::as_str)
+                    .expect("Cargo.lock shoko entry must contain version")
+            })
+            .collect();
+        assert_eq!(lock_versions, vec![expected_version]);
+
+        let tauri_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json"))
+                .expect("tauri.conf.json should be valid JSON");
+        assert_eq!(
+            tauri_conf
+                .get("version")
+                .and_then(serde_json::Value::as_str),
+            Some(expected_version)
+        );
+        let context: tauri::Context<tauri::test::MockRuntime> = tauri::generate_context!();
+        assert_eq!(context.config().version.as_deref(), Some(expected_version));
+
+        let package_json: serde_json::Value =
+            serde_json::from_str(include_str!("../../package.json"))
+                .expect("package.json should be valid JSON");
+        assert_eq!(
+            package_json
+                .get("version")
+                .and_then(serde_json::Value::as_str),
+            Some(expected_version)
+        );
+
+        let package_lock: serde_json::Value =
+            serde_json::from_str(include_str!("../../package-lock.json"))
+                .expect("package-lock.json should be valid JSON");
+        assert_eq!(
+            package_lock
+                .get("version")
+                .and_then(serde_json::Value::as_str),
+            Some(expected_version)
+        );
+        assert_eq!(
+            package_lock
+                .get("packages")
+                .and_then(|pkgs| pkgs.get(""))
+                .and_then(|root| root.get("version"))
+                .and_then(serde_json::Value::as_str),
+            Some(expected_version)
+        );
+    }
+
+    #[test]
+    fn rust_toolchain_parser_and_ci_extractors_detect_formatting_and_drift() {
+        let multiline_toolchain = r#"
+# コメント・キー順入れ替え・複数行配列
+[toolchain]
+profile = "minimal"
+components = [
+  "rustfmt",
+  "clippy",
+]
+channel = "stable"
+"#;
+        let expected = parse_rust_toolchain_config(include_str!("../../rust-toolchain.toml"))
+            .expect("repository rust-toolchain.toml should parse");
+        assert_eq!(
+            parse_rust_toolchain_config(multiline_toolchain).expect("multiline TOML should parse"),
+            expected
+        );
+
+        let unknown_key = r#"
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
+unknown_key = true
+"#;
+        assert!(parse_rust_toolchain_config(unknown_key).is_err());
+
+        let missing_section = r#"channel = "stable""#;
+        assert!(parse_rust_toolchain_config(missing_section).is_err());
+
+        let duplicate_component = r#"
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "rustfmt"]
+profile = "minimal"
+"#;
+        assert!(parse_rust_toolchain_config(duplicate_component).is_err());
+
+        assert_eq!(
+            normalize_msrv_to_three_components("1.94").expect("2-part MSRV"),
+            "1.94.0"
+        );
+        assert_eq!(
+            normalize_msrv_to_three_components("1.94.2").expect("3-part MSRV"),
+            "1.94.2"
+        );
+        assert!(normalize_msrv_to_three_components("1").is_err());
+
+        let drifted_ci = r#"
+jobs:
+  rust:
+    steps:
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@beta
+        with:
+          toolchain: nightly
+          components: rustfmt, clippy
+"#;
+        assert_eq!(
+            extract_ci_rust_toolchain_steps(drifted_ci),
+            vec![CiRustToolchainStep {
+                channel: "beta".to_string(),
+                toolchain_override: Some("nightly".to_string()),
+                components: vec!["rustfmt".to_string(), "clippy".to_string()],
+            }]
+        );
+
+        let drifted_readme = "- Rust (1.94.0以上、`rustup`)\n- Rust (1.95.0以上、`rustup`)\n";
+        assert_eq!(
+            extract_readme_rust_versions(drifted_readme),
+            vec!["1.94.0", "1.95.0"]
+        );
     }
 }

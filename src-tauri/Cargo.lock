@@ -2602,6 +2602,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "tauri-plugin-log",
+ "toml",
 ]
 
 [[package]]
