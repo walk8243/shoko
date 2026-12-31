@@ -1,0 +1,71 @@
+@use '../styles/mixins' as mixins;
+
+.promotion-dialog {
+  @include mixins.dialog-surface;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 248px;
+
+  &__backdrop {
+    @include mixins.dialog-backdrop;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+
+  &__choices {
+    display: flex;
+    gap: 12px;
+  }
+
+  &__choice {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 88px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--shogi-button-border);
+    background: var(--shogi-button-bg);
+    color: var(--shogi-button-text);
+    font-size: 0.9rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+
+    &:hover {
+      background: var(--shogi-button-hover-bg);
+    }
+
+    &:focus-visible {
+      @include mixins.focus-ring;
+    }
+  }
+
+  &__cancel {
+    padding: 6px 14px;
+    border-radius: 6px;
+    border: 1px solid var(--shogi-button-border);
+    background: var(--shogi-button-bg);
+    color: var(--shogi-button-text);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+
+    &:hover {
+      background: var(--shogi-button-hover-bg);
+    }
+
+    &:focus-visible {
+      @include mixins.focus-ring;
+    }
+  }
+}

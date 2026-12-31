@@ -1,0 +1,30 @@
+@mixin respond-below($breakpoint) {
+  @media (max-width: $breakpoint) {
+    @content;
+  }
+}
+
+@mixin focus-ring($offset: 2px, $color: var(--shogi-focus-ring)) {
+  outline: 2px solid $color;
+  outline-offset: $offset;
+}
+
+@mixin dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--shogi-dialog-backdrop);
+  padding: 16px;
+}
+
+@mixin dialog-surface {
+  padding: 20px 24px;
+  border-radius: 10px;
+  border: 2px solid var(--shogi-dialog-border);
+  background: var(--shogi-dialog-bg);
+  color: var(--shogi-dialog-text);
+  box-shadow: var(--shogi-dialog-shadow);
+}

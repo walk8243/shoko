@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
-import './ConfirmDialog.css';
+import './ConfirmDialog.scss';
 
 export interface ConfirmDialogProps {
   readonly title: string;

@@ -1,3 +1,6 @@
+@use 'sass:meta';
+@use './variables' as vars;
+
 :root,
 :root[data-theme="kaya"] {
   color-scheme: light;
@@ -58,9 +61,7 @@
   --shogi-piece-shadow: drop-shadow(0 2px 2px rgba(42, 26, 10, 0.32));
   --shogi-piece-text: #1c130b;
   --shogi-piece-promoted-text: #b8251e;
-  --shogi-font-piece:
-    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
-    serif;
+  --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
 
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #dec08e 0%, #c9a165 100%);
@@ -188,9 +189,7 @@
   --shogi-piece-shadow: drop-shadow(0 2px 2px rgba(64, 48, 30, 0.22));
   --shogi-piece-text: #191613;
   --shogi-piece-promoted-text: #c41e24;
-  --shogi-font-piece:
-    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
-    serif;
+  --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
 
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #efe4d0 0%, #e1d0b4 100%);
@@ -318,9 +317,7 @@
   --shogi-piece-shadow: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.58));
   --shogi-piece-text: #1a120b;
   --shogi-piece-promoted-text: #a81d18;
-  --shogi-font-piece:
-    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
-    serif;
+  --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
 
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #36291e 0%, #291e15 100%);
@@ -439,9 +436,7 @@
   --shogi-piece-shadow: drop-shadow(0 2px 3px rgba(10, 26, 17, 0.42));
   --shogi-piece-text: #121212;
   --shogi-piece-promoted-text: #c11c1c;
-  --shogi-font-piece:
-    "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "MS PMincho", Georgia,
-    serif;
+  --shogi-font-piece: #{meta.inspect(vars.$font-piece)};
 
   /* 駒台 */
   --shogi-stand-bg: linear-gradient(155deg, #d7e5db 0%, #c1d5c7 100%);

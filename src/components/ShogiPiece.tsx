@@ -5,7 +5,7 @@ import {
   PLAYER_LABELS,
 } from '@/shogi/constants';
 import type { Piece } from '@/shogi/types';
-import './ShogiPiece.css';
+import './ShogiPiece.scss';
 
 export interface ShogiPieceProps {
   readonly piece: Piece;

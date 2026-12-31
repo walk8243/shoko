@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { formatMoveJapanese, formatTerminalStatusJapanese } from '@/shogi/kif';
 import type { GameStatus, HistoryEntry } from '@/shogi/types';
-import './KifuPanel.css';
+import './KifuPanel.scss';
 
 export interface KifuPanelProps {
   readonly history: readonly HistoryEntry[];

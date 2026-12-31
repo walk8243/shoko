@@ -1,0 +1,298 @@
+@use './styles/variables' as vars;
+@use './styles/mixins' as mixins;
+@use './styles/theme';
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  color: var(--shogi-header-text);
+  background: var(--shogi-app-bg);
+  font-family: vars.$font-sans;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow: hidden;
+
+  @include mixins.respond-below(vars.$breakpoint-tablet) {
+    height: auto;
+    overflow: auto;
+  }
+
+  @include mixins.respond-below(vars.$breakpoint-mobile) {
+    height: auto;
+    overflow: auto;
+  }
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 24px;
+  border-bottom: 1px solid var(--shogi-header-border);
+  background: var(--shogi-header-bg);
+  backdrop-filter: blur(4px);
+  flex-shrink: 0;
+
+  @include mixins.respond-below(vars.$breakpoint-mobile) {
+    padding: 8px 12px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  &__left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--shogi-header-text);
+  }
+
+  &__status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  &__turn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: var(--shogi-turn-badge-bg);
+    color: var(--shogi-turn-badge-text);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  &__ply {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--shogi-ply-badge-bg);
+    color: var(--shogi-ply-badge-text);
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+
+  &__check {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--shogi-check-badge-bg);
+    color: var(--shogi-check-badge-text);
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+
+  &__replay {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--shogi-replay-badge-bg);
+    color: var(--shogi-replay-badge-text);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+
+  &__controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  &__divider {
+    width: 1px;
+    height: 20px;
+    margin: 0 2px;
+    background: var(--shogi-header-border);
+  }
+}
+
+.app-theme-select {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--shogi-button-border);
+  // ネイティブ select の矢印表示を消さないよう background-color を使用する
+  background-color: var(--shogi-button-bg);
+  color: var(--shogi-button-text);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  &:focus-visible {
+    @include mixins.focus-ring;
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--shogi-button-hover-bg);
+  }
+
+  option {
+    background-color: var(--shogi-dialog-bg);
+    color: var(--shogi-dialog-text);
+  }
+}
+
+.app-button {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--shogi-button-border);
+  background: var(--shogi-button-bg);
+  color: var(--shogi-button-text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  &:focus-visible {
+    @include mixins.focus-ring;
+  }
+
+  &:hover:not(:disabled) {
+    background: var(--shogi-button-hover-bg);
+  }
+
+  &[aria-pressed="true"] {
+    background: var(--shogi-turn-badge-bg);
+    border-color: var(--shogi-turn-badge-bg);
+    color: var(--shogi-turn-badge-text);
+
+    &:hover:not(:disabled) {
+      background: var(--shogi-turn-badge-bg);
+      opacity: 0.9;
+    }
+  }
+
+  &--danger {
+    background: var(--shogi-button-danger-bg);
+    color: var(--shogi-button-danger-text);
+
+    &:hover:not(:disabled) {
+      background: var(--shogi-button-danger-hover-bg);
+    }
+  }
+}
+
+.file-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 16px;
+  border-bottom: 1px solid transparent;
+  font-size: 0.86rem;
+  font-weight: 600;
+  flex-shrink: 0;
+
+  &--info {
+    background: var(--shogi-notice-info-bg);
+    border-bottom-color: var(--shogi-notice-info-border);
+    color: var(--shogi-notice-info-text);
+  }
+
+  &--error {
+    background: var(--shogi-notice-error-bg);
+    border-bottom-color: var(--shogi-notice-error-border);
+    color: var(--shogi-notice-error-text);
+  }
+
+  &__close {
+    padding: 2px 8px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+
+    &:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    &:focus-visible {
+      @include mixins.focus-ring;
+    }
+
+    &:hover:not(:disabled) {
+      background: var(--shogi-notice-close-hover-bg);
+    }
+  }
+}
+
+.game-result-banner {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--shogi-banner-border);
+  background: var(--shogi-banner-bg);
+  color: var(--shogi-banner-text);
+  font-size: 0.92rem;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.game-arena {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(12px, 1.8vw, 24px);
+  padding: clamp(10px, 1.8vh, 20px) clamp(12px, 1.8vw, 24px);
+  min-height: 0;
+
+  @include mixins.respond-below(vars.$breakpoint-tablet) {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+
+  @include mixins.respond-below(vars.$breakpoint-mobile) {
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
+  }
+}

@@ -1,0 +1,131 @@
+@use '../styles/variables' as vars;
+@use '../styles/mixins' as mixins;
+
+.piece-stand {
+  display: flex;
+  flex-direction: column;
+  width: clamp(148px, 14vw, 196px);
+  min-height: clamp(132px, 18vh, 210px);
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 2px solid var(--shogi-stand-border);
+  background: var(--shogi-stand-bg);
+  box-shadow: var(--shogi-stand-shadow);
+
+  @include mixins.respond-below(vars.$breakpoint-mobile) {
+    width: min(100%, 480px);
+    min-height: 64px;
+    align-self: center;
+    padding: 8px 12px;
+  }
+
+  &--active {
+    box-shadow: var(--shogi-stand-active-ring), var(--shogi-stand-shadow);
+  }
+
+  &--top {
+    align-self: flex-start;
+  }
+
+  &--bottom {
+    align-self: flex-end;
+  }
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--shogi-stand-header-border);
+  }
+
+  &__title {
+    color: var(--shogi-stand-title-text);
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  &__tray {
+    flex: 1;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+
+  &__empty {
+    width: 100%;
+    margin: auto 0;
+    text-align: center;
+    color: var(--shogi-stand-empty-text);
+    font-size: 0.85rem;
+
+    @include mixins.respond-below(vars.$breakpoint-mobile) {
+      margin: 4px 0;
+    }
+  }
+
+  &__list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  &__button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: clamp(38px, 4.6vw, 52px);
+    min-height: clamp(42px, 5vw, 56px);
+    padding: 2px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    appearance: none;
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+    }
+
+    &:focus-visible {
+      @include mixins.focus-ring;
+    }
+
+    &--selected {
+      background: var(--shogi-stand-piece-selected-bg);
+      box-shadow: var(--shogi-stand-piece-selected-ring);
+    }
+
+    &:not(:disabled, .piece-stand__button--selected):hover {
+      background: var(--shogi-cell-hover-bg);
+    }
+  }
+
+  &__count {
+    position: absolute;
+    right: -4px;
+    bottom: -2px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--shogi-stand-count-bg);
+    color: var(--shogi-stand-count-text);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+  }
+}

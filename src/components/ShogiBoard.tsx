@@ -18,7 +18,7 @@ import {
 import { getPieceAt } from '@/shogi/initialPosition';
 import type { Board, BoardPosition } from '@/shogi/types';
 import { ShogiPiece } from './ShogiPiece';
-import './ShogiBoard.css';
+import './ShogiBoard.scss';
 
 export interface ShogiBoardProps {
   readonly board: Board;
