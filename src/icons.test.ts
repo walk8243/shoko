@@ -15,11 +15,16 @@ const PNG_SIGNATURE = Buffer.from([
 ]);
 
 type Rgb = readonly [number, number, number];
+type Rgba = readonly [number, number, number, number];
 
-interface DecodedPngCorner {
+interface DecodedPngSamples {
   readonly width: number;
   readonly height: number;
-  readonly bottomLeft: Rgb;
+  readonly bitDepth: number;
+  readonly colorType: number;
+  readonly bottomLeft: Rgba;
+  readonly midLeft: Rgba;
+  readonly center: Rgba;
 }
 
 interface IcoEntry {
@@ -55,7 +60,26 @@ function paethPredictor(a: number, b: number, c: number): number {
   return c;
 }
 
-function decodePngCorner(buffer: Buffer): DecodedPngCorner {
+function midLeftCoords(
+  width: number,
+  height: number,
+): readonly [number, number] {
+  // 5% left inset avoids resampling halo near the pentagon edge on 24px-32px small icons
+  // while remaining solidly inside the rounded-square frame of large icons.
+  return [Math.max(1, Math.floor(width * 0.05)), Math.floor(height * 0.5)];
+}
+
+function readRgba(row: Uint8Array, x: number, bpp: number): Rgba {
+  const base = x * bpp;
+  return [
+    byteAt(row, base),
+    byteAt(row, base + 1),
+    byteAt(row, base + 2),
+    bpp === 4 ? byteAt(row, base + 3) : 255,
+  ];
+}
+
+function decodePngSamples(buffer: Buffer): DecodedPngSamples {
   expect(buffer.length).toBeGreaterThanOrEqual(8);
   expect(buffer.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
 
@@ -91,16 +115,22 @@ function decodePngCorner(buffer: Buffer): DecodedPngCorner {
   expect(width).toBeGreaterThan(0);
   expect(height).toBeGreaterThan(0);
   expect(bitDepth).toBe(8);
-  expect([2, 6]).toContain(colorType);
+  expect(colorType).toBe(6);
   expect(interlace).toBe(0);
 
-  const bpp = colorType === 6 ? 4 : 3;
+  const bpp = 4;
   const stride = width * bpp;
   const inflated = inflateSync(Buffer.concat(idatChunks));
   expect(inflated.length).toBe(height * (1 + stride));
 
+  const [midLeftX, midLeftY] = midLeftCoords(width, height);
+  const centerX = Math.floor(width * 0.5);
+  const centerY = Math.floor(height * 0.5);
+
   let prevRow = new Uint8Array(stride);
   let currentRow = new Uint8Array(stride);
+  let midLeft: Rgba = [0, 0, 0, 0];
+  let center: Rgba = [0, 0, 0, 0];
 
   for (let y = 0; y < height; y++) {
     const rowStart = y * (1 + stride);
@@ -127,28 +157,59 @@ function decodePngCorner(buffer: Buffer): DecodedPngCorner {
       }
       currentRow[x] = recon & 0xff;
     }
+
+    if (y === midLeftY) {
+      midLeft = readRgba(currentRow, midLeftX, bpp);
+    }
+    if (y === centerY) {
+      center = readRgba(currentRow, centerX, bpp);
+    }
     prevRow = currentRow;
   }
 
   return {
     width,
     height,
-    bottomLeft: [
-      byteAt(currentRow, 0),
-      byteAt(currentRow, 1),
-      byteAt(currentRow, 2),
-    ],
+    bitDepth,
+    colorType,
+    bottomLeft: readRgba(currentRow, 0, bpp),
+    midLeft,
+    center,
   };
 }
 
-function isSmallDesignCorner([r, _g, b]: Rgb): boolean {
-  // 「皇」1文字デザイン: 紺背景 (32px以上 ≈ RGB(10-31, 41-55, 74-79)、16pxは格子線平均化で約(64, 78, 87))
-  return b > r + 15 && r < 80;
-}
+function assertDesignSamples(
+  decoded: DecodedPngSamples,
+  label: string,
+  variant: 'small' | 'large',
+): void {
+  expect(
+    decoded.bottomLeft[3],
+    `${label} bottomLeft=${decoded.bottomLeft.join(',')} should be transparent`,
+  ).toBe(0);
+  expect(
+    decoded.center[3],
+    `${label} center=${decoded.center.join(',')} should be opaque`,
+  ).toBe(255);
 
-function isLargeDesignCorner([r, _g, b]: Rgb): boolean {
-  // 「将皇」2文字デザイン: 木目将棋盤背景 (例: RGB ≈ 210, 167, 109)
-  return r > 140 && r > b + 40;
+  if (variant === 'small') {
+    // 「皇」1文字デザイン（五角形の駒シルエット切り抜き）: 左端中央寄りは駒の外側のため透明
+    expect(
+      decoded.midLeft[3],
+      `${label} midLeft=${decoded.midLeft.join(',')} should be transparent for small design`,
+    ).toBe(0);
+  } else {
+    // 「将皇」2文字デザイン（角丸枠）: 左端中央寄りは不透明な木目・金枠の暖色系
+    const [r, _g, b, a] = decoded.midLeft;
+    expect(
+      a,
+      `${label} midLeft=${decoded.midLeft.join(',')} should be opaque for large design`,
+    ).toBe(255);
+    expect(
+      r > b + 15,
+      `${label} midLeft=${decoded.midLeft.join(',')} should be warm wood/gold tone for large design`,
+    ).toBe(true);
+  }
 }
 
 function parseIco(buffer: Buffer): IcoEntry[] {
@@ -216,7 +277,7 @@ function parseJpegDimensions(buffer: Buffer): {
   throw new Error('JPEG SOF marker not found');
 }
 
-function decodeIcnsPackBitsCorner(payload: Buffer, size: number): Rgb {
+function decodeIcnsPackBitsCenter(payload: Buffer, size: number): Rgb {
   const pixelCount = size * size;
   const expectedLength = pixelCount * 3;
   const planar = new Uint8Array(expectedLength);
@@ -249,11 +310,11 @@ function decodeIcnsPackBitsCorner(payload: Buffer, size: number): Rgb {
   expect(srcOffset).toBe(payload.length);
   expect(dstOffset).toBe(expectedLength);
 
-  const bottomLeftIndex = (size - 1) * size;
+  const centerIndex = Math.floor(size * 0.5) * size + Math.floor(size * 0.5);
   return [
-    byteAt(planar, bottomLeftIndex),
-    byteAt(planar, pixelCount + bottomLeftIndex),
-    byteAt(planar, pixelCount * 2 + bottomLeftIndex),
+    byteAt(planar, centerIndex),
+    byteAt(planar, pixelCount + centerIndex),
+    byteAt(planar, pixelCount * 2 + centerIndex),
   ];
 }
 
@@ -286,30 +347,41 @@ function assertPngSpec(
   variant: 'small' | 'large',
 ): void {
   expect(fs.existsSync(filePath), `${filePath} should exist`).toBe(true);
-  const decoded = decodePngCorner(fs.readFileSync(filePath));
+  const decoded = decodePngSamples(fs.readFileSync(filePath));
   expect(decoded.width, filePath).toBe(expectedSize);
   expect(decoded.height, filePath).toBe(expectedSize);
-  if (variant === 'small') {
-    expect(
-      isSmallDesignCorner(decoded.bottomLeft),
-      `${filePath} bottomLeft=${decoded.bottomLeft.join(',')} should match small design`,
-    ).toBe(true);
-  } else {
-    expect(
-      isLargeDesignCorner(decoded.bottomLeft),
-      `${filePath} bottomLeft=${decoded.bottomLeft.join(',')} should match large design`,
-    ).toBe(true);
-  }
+  assertDesignSamples(decoded, filePath, variant);
 }
 
 describe('アプリアイコン・ブラウザアイコン資産', () => {
-  it('マスター画像2種が存在し、2000x2000 の有効な JPEG である', () => {
-    for (const fileName of ['icon-small.jpg', 'icon-large.jpg']) {
-      const filePath = path.join(ASSETS_DIR, fileName);
-      expect(fs.existsSync(filePath), `${fileName} should exist`).toBe(true);
-      const dims = parseJpegDimensions(fs.readFileSync(filePath));
-      expect(dims, fileName).toEqual({ width: 2000, height: 2000 });
+  it('マスター画像2種（2048x2048 透過RGBA PNG）と資料用カバー画像（JPEG）が配置され、旧JPEGマスターは削除されている', () => {
+    const masterSpecs: readonly (readonly [string, 'small' | 'large'])[] = [
+      ['icon-small.png', 'small'],
+      ['icon-large.png', 'large'],
+    ];
+    for (const [fileName, variant] of masterSpecs) {
+      assertPngSpec(path.join(ASSETS_DIR, fileName), 2048, variant);
     }
+
+    const coverPath = path.join(ASSETS_DIR, 'cover.jpg');
+    expect(fs.existsSync(coverPath), 'cover.jpg should exist').toBe(true);
+    expect(parseJpegDimensions(fs.readFileSync(coverPath))).toEqual({
+      width: 2048,
+      height: 2049,
+    });
+
+    for (const legacyFileName of ['icon-small.jpg', 'icon-large.jpg']) {
+      expect(
+        fs.existsSync(path.join(ASSETS_DIR, legacyFileName)),
+        `${legacyFileName} should be removed`,
+      ).toBe(false);
+    }
+
+    expect(fs.readdirSync(ASSETS_DIR).sort()).toEqual([
+      'cover.jpg',
+      'icon-large.png',
+      'icon-small.png',
+    ]);
   });
 
   it('src-tauri/icons/ の単体 PNG が128px境界で小・大デザインに使い分けられ、不要なサブディレクトリが含まれない', () => {
@@ -349,7 +421,7 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
     expect(fs.readdirSync(TAURI_ICONS_DIR).sort()).toEqual(expectedFiles);
   });
 
-  it('src-tauri/icons/icon.ico と public/favicon.ico が期待通りのマルチ解像度・デザイン構成になっている', () => {
+  it('src-tauri/icons/icon.ico と public/favicon.ico が期待通りのマルチ解像度・透過・デザイン構成になっている', () => {
     const appIcoEntries = parseIco(
       fs.readFileSync(path.join(TAURI_ICONS_DIR, 'icon.ico')),
     );
@@ -360,20 +432,14 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
 
     for (const entry of appIcoEntries) {
       expect(entry.height).toBe(entry.width);
-      const decoded = decodePngCorner(entry.data);
+      const decoded = decodePngSamples(entry.data);
       expect(decoded.width).toBe(entry.width);
       expect(decoded.height).toBe(entry.height);
-      if (entry.width < 128) {
-        expect(
-          isSmallDesignCorner(decoded.bottomLeft),
-          `icon.ico ${entry.width}px bottomLeft=${decoded.bottomLeft.join(',')}`,
-        ).toBe(true);
-      } else {
-        expect(
-          isLargeDesignCorner(decoded.bottomLeft),
-          `icon.ico ${entry.width}px bottomLeft=${decoded.bottomLeft.join(',')}`,
-        ).toBe(true);
-      }
+      assertDesignSamples(
+        decoded,
+        `icon.ico ${entry.width}px`,
+        entry.width < 128 ? 'small' : 'large',
+      );
     }
 
     const faviconEntries = parseIco(
@@ -386,17 +452,14 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
 
     for (const entry of faviconEntries) {
       expect(entry.height).toBe(entry.width);
-      const decoded = decodePngCorner(entry.data);
+      const decoded = decodePngSamples(entry.data);
       expect(decoded.width).toBe(entry.width);
       expect(decoded.height).toBe(entry.height);
-      expect(
-        isSmallDesignCorner(decoded.bottomLeft),
-        `favicon.ico ${entry.width}px bottomLeft=${decoded.bottomLeft.join(',')}`,
-      ).toBe(true);
+      assertDesignSamples(decoded, `favicon.ico ${entry.width}px`, 'small');
     }
   });
 
-  it('src-tauri/icons/icon.icns が全12チャンクを含み、解像度別に小・大デザインに使い分けられている', () => {
+  it('src-tauri/icons/icon.icns が全12チャンクを含み、透過と解像度別の小・大デザイン使い分けを満たしている', () => {
     const chunks = parseIcns(
       fs.readFileSync(path.join(TAURI_ICONS_DIR, 'icon.icns')),
     );
@@ -440,20 +503,10 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
       if (!chunk) {
         continue;
       }
-      const decoded = decodePngCorner(chunk.payload);
+      const decoded = decodePngSamples(chunk.payload);
       expect(decoded.width, osType).toBe(size);
       expect(decoded.height, osType).toBe(size);
-      if (variant === 'small') {
-        expect(
-          isSmallDesignCorner(decoded.bottomLeft),
-          `ICNS ${osType} bottomLeft=${decoded.bottomLeft.join(',')}`,
-        ).toBe(true);
-      } else {
-        expect(
-          isLargeDesignCorner(decoded.bottomLeft),
-          `ICNS ${osType} bottomLeft=${decoded.bottomLeft.join(',')}`,
-        ).toBe(true);
-      }
+      assertDesignSamples(decoded, `ICNS ${osType}`, variant);
     }
 
     const packBitsSpecs: readonly (readonly [string, string, number])[] = [
@@ -468,16 +521,24 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
       if (!rgbChunk || !maskChunk) {
         continue;
       }
-      const bottomLeft = decodeIcnsPackBitsCorner(rgbChunk.payload, size);
-      expect(
-        isSmallDesignCorner(bottomLeft),
-        `ICNS ${rgbType} bottomLeft=${bottomLeft.join(',')}`,
-      ).toBe(true);
+      const centerRgb = decodeIcnsPackBitsCenter(rgbChunk.payload, size);
+      expect(centerRgb.length, `${rgbType} decoded center RGB`).toBe(3);
+
       expect(maskChunk.payload.length, maskType).toBe(size * size);
+      const [midLeftX, midLeftY] = midLeftCoords(size, size);
+      const bottomLeftMask = byteAt(maskChunk.payload, (size - 1) * size);
+      const midLeftMask = byteAt(maskChunk.payload, midLeftY * size + midLeftX);
+      const centerMask = byteAt(
+        maskChunk.payload,
+        Math.floor(size * 0.5) * size + Math.floor(size * 0.5),
+      );
+      expect(bottomLeftMask, `ICNS ${maskType} bottomLeft mask`).toBe(0);
+      expect(midLeftMask, `ICNS ${maskType} midLeft mask`).toBe(0);
+      expect(centerMask, `ICNS ${maskType} center mask`).toBe(255);
     }
   });
 
-  it('public/ のブラウザ用 PNG・index.html の link 参照・README.md のメインビジュアル参照が整合している', () => {
+  it('public/ のブラウザ用 PNG・index.html の link 参照・README.md のカバー画像参照が整合している', () => {
     assertPngSpec(path.join(PUBLIC_DIR, 'favicon-16x16.png'), 16, 'small');
     assertPngSpec(path.join(PUBLIC_DIR, 'favicon-32x32.png'), 32, 'small');
     assertPngSpec(path.join(PUBLIC_DIR, 'apple-touch-icon.png'), 180, 'large');
@@ -505,7 +566,9 @@ describe('アプリアイコン・ブラウザアイコン資産', () => {
     }
 
     const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8');
-    expect(readme).toContain('assets/icon-large.jpg');
-    expect(fs.existsSync(path.join(ASSETS_DIR, 'icon-large.jpg'))).toBe(true);
+    expect(readme).toContain('assets/cover.jpg');
+    expect(readme).not.toContain('assets/icon-large.jpg');
+    expect(readme).not.toContain('assets/icon-small.jpg');
+    expect(fs.existsSync(path.join(ASSETS_DIR, 'cover.jpg'))).toBe(true);
   });
 });
