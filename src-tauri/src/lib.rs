@@ -539,4 +539,459 @@ jobs:
             vec!["1.94.0", "1.95.0"]
         );
     }
+
+    fn normalize_manifest_relative_icon_path(raw: &str) -> Result<String, String> {
+        if raw.is_empty() {
+            return Err("icon path must not be empty".to_string());
+        }
+        if raw.contains(['\n', '\r']) {
+            return Err(format!(
+                "icon path must not contain newline characters: {raw:?}"
+            ));
+        }
+        let bytes = raw.as_bytes();
+        let has_windows_drive_prefix =
+            bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+        if raw.starts_with('/') || raw.starts_with('\\') || has_windows_drive_prefix {
+            return Err(format!(
+                "icon path must be relative to CARGO_MANIFEST_DIR: {raw}"
+            ));
+        }
+
+        let mut segments = Vec::new();
+        for segment in raw.split(['/', '\\']) {
+            match segment {
+                "" | "." => {}
+                ".." => {
+                    if segments.pop().is_none() {
+                        return Err(format!("icon path escapes CARGO_MANIFEST_DIR: {raw}"));
+                    }
+                }
+                normal => segments.push(normal),
+            }
+        }
+
+        if segments.is_empty() {
+            return Err(format!(
+                "icon path must resolve to a file under CARGO_MANIFEST_DIR: {raw}"
+            ));
+        }
+        Ok(segments.join("/"))
+    }
+
+    fn collect_watched_icon_files_from_disk(
+        base: &std::path::Path,
+        icons_dir: &std::path::Path,
+    ) -> Result<HashSet<String>, String> {
+        use std::path::{Component, Path, PathBuf};
+
+        fn walk(
+            base: &Path,
+            dir: &Path,
+            active_dirs: &mut HashSet<PathBuf>,
+            out: &mut HashSet<String>,
+        ) -> Result<(), String> {
+            let canonical_dir = std::fs::canonicalize(dir)
+                .map_err(|err| format!("failed to canonicalize {}: {err}", dir.display()))?;
+            if !active_dirs.insert(canonical_dir.clone()) {
+                return Err(format!(
+                    "symlink cycle detected under icons directory: {}",
+                    dir.display()
+                ));
+            }
+
+            let entries = std::fs::read_dir(dir)
+                .map_err(|err| format!("failed to read {}: {err}", dir.display()))?;
+            for entry in entries {
+                let entry = entry.map_err(|err| {
+                    format!("failed to read entry under {}: {err}", dir.display())
+                })?;
+                let path = entry.path();
+                let metadata = std::fs::metadata(&path)
+                    .map_err(|err| format!("failed to stat {}: {err}", path.display()))?;
+                if metadata.is_dir() {
+                    walk(base, &path, active_dirs, out)?;
+                } else if metadata.is_file() {
+                    let relative = path.strip_prefix(base).map_err(|_| {
+                        format!(
+                            "icon path must reside under {}: {}",
+                            base.display(),
+                            path.display()
+                        )
+                    })?;
+                    let mut parts = Vec::new();
+                    for component in relative.components() {
+                        match component {
+                            Component::Normal(part) => {
+                                let part_str = part.to_str().ok_or_else(|| {
+                                    format!("icon path must be valid UTF-8: {}", path.display())
+                                })?;
+                                if part_str.contains(['\n', '\r']) {
+                                    return Err(format!(
+                                        "icon path must not contain newline characters: {}",
+                                        path.display()
+                                    ));
+                                }
+                                if part_str.contains(',') {
+                                    return Err(format!(
+                                        "icon path must not contain ',': {}",
+                                        path.display()
+                                    ));
+                                }
+                                parts.push(part_str);
+                            }
+                            Component::CurDir => {}
+                            other => {
+                                return Err(format!(
+                                    "unexpected path component ({other:?}) in {}",
+                                    path.display()
+                                ));
+                            }
+                        }
+                    }
+                    if parts.is_empty() {
+                        return Err(format!(
+                            "icon relative path must not be empty: {}",
+                            path.display()
+                        ));
+                    }
+                    out.insert(parts.join("/"));
+                } else {
+                    return Err(format!(
+                        "unsupported non-regular entry under icons directory: {}",
+                        path.display()
+                    ));
+                }
+            }
+
+            active_dirs.remove(&canonical_dir);
+            Ok(())
+        }
+
+        let mut active_dirs = HashSet::new();
+        let mut out = HashSet::new();
+        walk(base, icons_dir, &mut active_dirs, &mut out)?;
+        Ok(out)
+    }
+
+    fn validate_watched_icons(
+        raw_watched: &str,
+        tauri_conf_raw: &str,
+        disk_set: &HashSet<String>,
+    ) -> Result<(), String> {
+        if raw_watched.is_empty() {
+            return Err("SHOKO_WATCHED_ICONS must not be empty".to_string());
+        }
+        if raw_watched.contains(['\n', '\r']) {
+            return Err("SHOKO_WATCHED_ICONS must not contain newline characters".to_string());
+        }
+
+        let watched_list: Vec<&str> = raw_watched.split(',').collect();
+        if watched_list.iter().any(|entry| entry.is_empty()) {
+            return Err("SHOKO_WATCHED_ICONS must not contain empty entries".to_string());
+        }
+
+        for entry in &watched_list {
+            let normalized = normalize_manifest_relative_icon_path(entry)?;
+            if normalized != *entry {
+                return Err(format!(
+                    "SHOKO_WATCHED_ICONS entry must be canonical slash-normalized: {entry}"
+                ));
+            }
+            if !entry.starts_with("icons/") {
+                return Err(format!(
+                    "SHOKO_WATCHED_ICONS entry must reside under icons/: {entry}"
+                ));
+            }
+        }
+
+        let mut sorted = watched_list.clone();
+        sorted.sort_unstable();
+        if watched_list != sorted {
+            return Err(
+                "SHOKO_WATCHED_ICONS must be emitted in deterministic sorted order".to_string(),
+            );
+        }
+
+        let watched_set: HashSet<String> = watched_list
+            .iter()
+            .map(|entry| (*entry).to_string())
+            .collect();
+        if watched_set.len() != watched_list.len() {
+            return Err("SHOKO_WATCHED_ICONS must not contain duplicate paths".to_string());
+        }
+
+        let tauri_conf: serde_json::Value = serde_json::from_str(tauri_conf_raw)
+            .map_err(|err| format!("tauri.conf.json should be valid JSON: {err}"))?;
+        let bundle_icons = tauri_conf
+            .get("bundle")
+            .and_then(|bundle| bundle.get("icon"))
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| "bundle.icon array should exist".to_string())?;
+        if bundle_icons.is_empty() {
+            return Err("bundle.icon must declare at least one icon".to_string());
+        }
+
+        for icon in bundle_icons {
+            let raw_icon = icon
+                .as_str()
+                .ok_or_else(|| "bundle.icon entry should be a string".to_string())?;
+            let icon_path = normalize_manifest_relative_icon_path(raw_icon)?;
+            if !icon_path.starts_with("icons/") {
+                return Err(format!(
+                    "bundle.icon entry resides outside src-tauri/icons/ (not watched by build.rs): {raw_icon}"
+                ));
+            }
+            if !watched_set.contains(&icon_path) {
+                return Err(format!(
+                    "bundle.icon entry missing from build.rs watch list: {raw_icon} (normalized: {icon_path})"
+                ));
+            }
+        }
+
+        if !watched_set.contains("icons/icon.ico") {
+            return Err("Windows resource icon icons/icon.ico must be watched".to_string());
+        }
+        if !watched_set.contains("icons/icon.png") {
+            return Err("Unix fallback icon icons/icon.png must be watched".to_string());
+        }
+
+        if watched_set != *disk_set {
+            return Err(format!(
+                "build.rs watched icons must exactly match files under src-tauri/icons/ (watched={watched_set:?}, disk={disk_set:?})"
+            ));
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn build_script_watches_all_configured_and_present_icon_assets() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let disk_set =
+            collect_watched_icon_files_from_disk(manifest_dir, &manifest_dir.join("icons"))
+                .expect("src-tauri/icons/ should be scannable");
+        validate_watched_icons(
+            env!("SHOKO_WATCHED_ICONS"),
+            include_str!("../tauri.conf.json"),
+            &disk_set,
+        )
+        .expect("SHOKO_WATCHED_ICONS must match tauri.conf.json and src-tauri/icons/");
+    }
+
+    #[test]
+    fn watched_icon_validators_cover_normalization_symlinks_and_error_cases() {
+        use std::path::PathBuf;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        // 1. 相対パス正規化（./icons/..., Windows 区切り \, 内部 .., 連続スラッシュ）と異常系
+        assert_eq!(
+            normalize_manifest_relative_icon_path("icons/32x32.png").unwrap(),
+            "icons/32x32.png"
+        );
+        assert_eq!(
+            normalize_manifest_relative_icon_path("./icons/32x32.png").unwrap(),
+            "icons/32x32.png"
+        );
+        assert_eq!(
+            normalize_manifest_relative_icon_path("icons\\icon.ico").unwrap(),
+            "icons/icon.ico"
+        );
+        assert_eq!(
+            normalize_manifest_relative_icon_path(".\\icons\\nested\\..\\128x128.png").unwrap(),
+            "icons/128x128.png"
+        );
+        assert_eq!(
+            normalize_manifest_relative_icon_path("icons//icon.png").unwrap(),
+            "icons/icon.png"
+        );
+
+        for invalid in [
+            "",
+            ".",
+            "./",
+            "icons/..",
+            "../assets/icon.ico",
+            "icons/../../assets/icon.ico",
+            "/abs/icons/icon.ico",
+            "\\UNC\\share\\icon.ico",
+            "C:\\icons\\icon.ico",
+            "c:/icons/icon.ico",
+            "icons/icon\n.ico",
+        ] {
+            assert!(
+                normalize_manifest_relative_icon_path(invalid).is_err(),
+                "expected error for invalid icon path: {invalid:?}"
+            );
+        }
+
+        // 2. validate_watched_icons の正常系（./icons/... や Windows \ 表記を含む bundle.icon）と異常系
+        let sample_disk: HashSet<String> = HashSet::from([
+            "icons/32x32.png".to_string(),
+            "icons/icon.ico".to_string(),
+            "icons/icon.png".to_string(),
+        ]);
+        let sample_watched = "icons/32x32.png,icons/icon.ico,icons/icon.png";
+        let normalized_conf = r#"{
+            "bundle": {
+                "icon": ["./icons/32x32.png", "icons\\icon.ico"]
+            }
+        }"#;
+        validate_watched_icons(sample_watched, normalized_conf, &sample_disk)
+            .expect("./icons/... and Windows backslash bundle.icon paths should validate");
+
+        // icons/ 外のパス（src-tauri 配下別ディレクトリ / 親ディレクトリ脱出）
+        let outside_icons_conf = r#"{"bundle": {"icon": ["assets/custom.ico"]}}"#;
+        assert!(
+            validate_watched_icons(sample_watched, outside_icons_conf, &sample_disk)
+                .unwrap_err()
+                .contains("outside src-tauri/icons/")
+        );
+        let escaping_conf = r#"{"bundle": {"icon": ["../assets/custom.ico"]}}"#;
+        assert!(
+            validate_watched_icons(sample_watched, escaping_conf, &sample_disk)
+                .unwrap_err()
+                .contains("escapes CARGO_MANIFEST_DIR")
+        );
+
+        // 未ソート・重複・空要素・カンマ混入分割片・必須アイコン欠落・ディスク不一致
+        assert!(
+            validate_watched_icons(
+                "icons/icon.ico,icons/32x32.png,icons/icon.png",
+                normalized_conf,
+                &sample_disk,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_watched_icons(
+                "icons/32x32.png,icons/32x32.png,icons/icon.ico,icons/icon.png",
+                normalized_conf,
+                &sample_disk,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_watched_icons(
+                "icons/32x32.png,,icons/icon.ico,icons/icon.png",
+                normalized_conf,
+                &sample_disk,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_watched_icons(
+                "icons/32x32.png,icons/bad,name.png,icons/icon.ico,icons/icon.png",
+                normalized_conf,
+                &sample_disk,
+            )
+            .is_err()
+        );
+        let missing_ico_disk: HashSet<String> =
+            HashSet::from(["icons/32x32.png".to_string(), "icons/icon.png".to_string()]);
+        assert!(
+            validate_watched_icons(
+                "icons/32x32.png,icons/icon.png",
+                r#"{"bundle": {"icon": ["icons/32x32.png"]}}"#,
+                &missing_ico_disk,
+            )
+            .is_err()
+        );
+        let drifted_disk: HashSet<String> = HashSet::from([
+            "icons/32x32.png".to_string(),
+            "icons/extra.png".to_string(),
+            "icons/icon.ico".to_string(),
+            "icons/icon.png".to_string(),
+        ]);
+        assert!(validate_watched_icons(sample_watched, normalized_conf, &drifted_disk).is_err());
+
+        // 3. 実ファイルシステム走査（サブディレクトリ・カンマ入りファイル名拒否・シンボリックリンク）
+        let unique_suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be after UNIX_EPOCH")
+            .as_nanos();
+        let temp_root = std::env::temp_dir().join(format!(
+            "shoko-icon-watch-test-{}-{unique_suffix}",
+            std::process::id()
+        ));
+        let _guard = TempDirGuard(temp_root.clone());
+        let icons_dir = temp_root.join("icons");
+        std::fs::create_dir_all(icons_dir.join("nested")).expect("temp nested dir should create");
+        std::fs::write(icons_dir.join("icon.ico"), b"ico").expect("temp ico should write");
+        std::fs::write(icons_dir.join("nested").join("sub.png"), b"png")
+            .expect("temp nested png should write");
+
+        let scanned = collect_watched_icon_files_from_disk(&temp_root, &icons_dir)
+            .expect("nested icons directory should scan");
+        assert_eq!(
+            scanned,
+            HashSet::from([
+                "icons/icon.ico".to_string(),
+                "icons/nested/sub.png".to_string(),
+            ])
+        );
+
+        let comma_file = icons_dir.join("bad,comma.png");
+        std::fs::write(&comma_file, b"png").expect("comma filename should write");
+        assert!(
+            collect_watched_icon_files_from_disk(&temp_root, &icons_dir)
+                .unwrap_err()
+                .contains("','")
+        );
+        std::fs::remove_file(&comma_file).expect("comma filename should remove");
+
+        // シンボリックリンク（ファイル・ディレクトリ・循環参照）検証
+        let external_dir = temp_root.join("external");
+        std::fs::create_dir_all(&external_dir).expect("external dir should create");
+        let external_icon = external_dir.join("linked.png");
+        std::fs::write(&external_icon, b"png").expect("external icon should write");
+
+        #[cfg(unix)]
+        let symlink_result = {
+            std::os::unix::fs::symlink(&external_icon, icons_dir.join("symlink-file.png")).and_then(
+                |()| std::os::unix::fs::symlink(&external_dir, icons_dir.join("symlink-dir")),
+            )
+        };
+        #[cfg(windows)]
+        let symlink_result = {
+            std::os::windows::fs::symlink_file(&external_icon, icons_dir.join("symlink-file.png"))
+                .and_then(|()| {
+                    std::os::windows::fs::symlink_dir(&external_dir, icons_dir.join("symlink-dir"))
+                })
+        };
+
+        match symlink_result {
+            Ok(()) => {
+                let with_symlinks = collect_watched_icon_files_from_disk(&temp_root, &icons_dir)
+                    .expect("valid file and directory symlinks should resolve");
+                assert!(with_symlinks.contains("icons/symlink-file.png"));
+                assert!(with_symlinks.contains("icons/symlink-dir/linked.png"));
+
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&icons_dir, icons_dir.join("cycle"))
+                    .expect("cycle symlink should create");
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_dir(&icons_dir, icons_dir.join("cycle"))
+                    .expect("cycle symlink should create");
+
+                assert!(
+                    collect_watched_icon_files_from_disk(&temp_root, &icons_dir)
+                        .unwrap_err()
+                        .contains("symlink cycle")
+                );
+            }
+            #[cfg(windows)]
+            Err(err) if err.raw_os_error() == Some(1314) => {
+                // Windows で開発者モード無効・非管理者権限（ERROR_PRIVILEGE_NOT_HELD）の環境ではスキップ
+            }
+            Err(err) => panic!("unexpected symlink creation error: {err}"),
+        }
+    }
 }
