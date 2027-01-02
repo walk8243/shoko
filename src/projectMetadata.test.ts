@@ -708,7 +708,7 @@ function validateReleaseWorkflow(
   let stepLines: string[] = [];
   const prepareOutputLines: string[] = [];
   let verifyStepCount = 0;
-  let hasGatedReleaseScript = false;
+  let releaseStepCount = 0;
   let hasValidTauriActionStep = false;
   let hasMatrixKeyedRustCache = false;
   let hasGatedUploadArtifact = false;
@@ -807,21 +807,102 @@ function validateReleaseWorkflow(
       verifyStepCount++;
     }
 
-    const usesGithubScript = stepLines.some((line) =>
-      /^\s*(?:-\s+)?uses:\s*['"]?actions\/github-script@/.test(line),
-    );
-    if (usesGithubScript) {
-      const hasTagOnlyGuard = stepLines.some((line) =>
-        /^\s*(?:-\s+)?if:\s*['"]?steps\.verify\.outputs\.is_tag_release\s*==\s*'true'['"]?\s*(?:#.*)?$/.test(
+    const usesGithubScript = normalizedStepLines.some(
+      (line) =>
+        getYamlIndent(line) === stepKeyIndent &&
+        /^\s*uses:\s*['"]?actions\/github-script@[^\s'"]+['"]?\s*(?:#.*)?$/.test(
           line,
         ),
+    );
+    const isReleaseStep = normalizedStepLines.some(
+      (line) =>
+        getYamlIndent(line) === stepKeyIndent &&
+        /^\s*id:\s*['"]?release['"]?\s*(?:#.*)?$/.test(line),
+    );
+    if (usesGithubScript || isReleaseStep) {
+      if (currentJob !== 'prepare') {
+        throw new Error(
+          'release.yml Draft Release actions/github-script step must be defined inside the prepare job',
+        );
+      }
+      if (!isReleaseStep || !usesGithubScript) {
+        throw new Error(
+          'release.yml Draft Release step must declare both id: release and uses: actions/github-script@...',
+        );
+      }
+      const hasTagOnlyGuard = normalizedStepLines.some(
+        (line) =>
+          getYamlIndent(line) === stepKeyIndent &&
+          /^\s*if:\s*['"]?steps\.verify\.outputs\.is_tag_release\s*==\s*'true'['"]?\s*(?:#.*)?$/.test(
+            line,
+          ),
       );
       if (!hasTagOnlyGuard) {
         throw new Error(
           "release.yml must gate actions/github-script Draft Release creation with if: steps.verify.outputs.is_tag_release == 'true'",
         );
       }
-      hasGatedReleaseScript = true;
+
+      const releaseEnvLines: string[] = [];
+      let inReleaseEnv = false;
+      for (const line of normalizedStepLines) {
+        const lineIndent = getYamlIndent(line);
+        if (lineIndent === stepKeyIndent) {
+          inReleaseEnv = /^\s*env:\s*(?:#.*)?$/.test(line);
+          continue;
+        }
+        if (inReleaseEnv && lineIndent > stepKeyIndent) {
+          releaseEnvLines.push(line);
+        }
+      }
+
+      const requiredReleaseEnvBindings: readonly (readonly [string, string])[] =
+        [
+          ['TAG_NAME', 'github.ref_name'],
+          ['APP_VERSION', 'steps.verify.outputs.app_version'],
+        ];
+      for (const [envKey, expr] of requiredReleaseEnvBindings) {
+        const escapedExpr = expr.replace(/\./g, '\\.');
+        const bindingPattern = new RegExp(
+          `^\\s*${envKey}:\\s*['"]?\\$\\{\\{\\s*${escapedExpr}\\s*\\}\\}['"]?\\s*(?:#.*)?$`,
+        );
+        if (!releaseEnvLines.some((line) => bindingPattern.test(line))) {
+          throw new Error(
+            `release.yml Draft Release step must bind env ${envKey} to \${{ ${expr} }}`,
+          );
+        }
+      }
+
+      const uncommentedScript = normalizedStepLines
+        .filter((line) => !/^\s*\/\//.test(line))
+        .join('\n');
+      if (!uncommentedScript.includes('scripts/release-notes.mjs')) {
+        throw new Error(
+          'release.yml Draft Release step must import scripts/release-notes.mjs',
+        );
+      }
+      if (!/\bformatReleaseDownloadGuide\s*\(/.test(uncommentedScript)) {
+        throw new Error(
+          'release.yml Draft Release step must call formatReleaseDownloadGuide',
+        );
+      }
+      if (
+        !/^\s*body:\s*releaseBody\s*,?\s*(?:#.*)?$/m.test(uncommentedScript)
+      ) {
+        throw new Error(
+          'release.yml createRelease call must pass body: releaseBody',
+        );
+      }
+      if (
+        !/^\s*generate_release_notes:\s*true\s*,?\s*(?:#.*)?$/m.test(
+          uncommentedScript,
+        )
+      ) {
+        throw new Error(
+          'release.yml createRelease call must keep generate_release_notes: true',
+        );
+      }
+      releaseStepCount++;
     }
 
     const usesRustCache = stepLines.some((line) =>
@@ -996,9 +1077,9 @@ function validateReleaseWorkflow(
       );
     }
   }
-  if (!hasGatedReleaseScript) {
+  if (releaseStepCount !== 1) {
     throw new Error(
-      'release.yml must define a tag-gated actions/github-script step for single Draft Release creation',
+      `release.yml must define exactly 1 tag-gated id: release actions/github-script step in prepare job, found ${releaseStepCount}`,
     );
   }
   if (!hasMatrixKeyedRustCache) {
@@ -1449,10 +1530,22 @@ jobs:
         id: release
         if: steps.verify.outputs.is_tag_release == 'true'
         uses: actions/github-script@v9
+        env:
+          TAG_NAME: \${{ github.ref_name }}
+          APP_VERSION: \${{ steps.verify.outputs.app_version }}
         with:
           script: |
+            const { formatReleaseDownloadGuide } = await import(
+              pathToFileURL(path.resolve('scripts/release-notes.mjs')).href,
+            );
+            const releaseBody = formatReleaseDownloadGuide(appVersion, {
+              repository: \`\${context.repo.owner}/\${context.repo.repo}\`,
+              tagName,
+            });
             await github.rest.repos.createRelease({
+              body: releaseBody,
               draft: true,
+              generate_release_notes: true,
             });
   build:
     strategy:
@@ -1540,6 +1633,72 @@ jobs:
         ),
       ),
     ).toThrow(/is_tag_release == 'true'/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          APP_VERSION: \${{ steps.verify.outputs.app_version }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/bind env APP_VERSION/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          TAG_NAME: \${{ github.ref_name }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/bind env TAG_NAME/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `        env:\n          TAG_NAME: \${{ github.ref_name }}\n          APP_VERSION: \${{ steps.verify.outputs.app_version }}\n        with:`,
+          `        with:\n          TAG_NAME: \${{ github.ref_name }}\n          APP_VERSION: \${{ steps.verify.outputs.app_version }}`,
+        ),
+      ),
+    ).toThrow(/bind env TAG_NAME/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('        id: release\n', ''),
+      ),
+    ).toThrow(/id: release/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '      - name: Rust cache',
+          '      - name: Extra script\n        uses: actions/github-script@v9\n      - name: Rust cache',
+        ),
+      ),
+    ).toThrow(/inside the prepare job/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'scripts/release-notes.mjs',
+          'scripts/missing.mjs',
+        ),
+      ),
+    ).toThrow(/scripts\/release-notes\.mjs/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('              body: releaseBody,\n', ''),
+      ),
+    ).toThrow(/body: releaseBody/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'generate_release_notes: true,',
+          'generate_release_notes: false,',
+        ),
+      ),
+    ).toThrow(/generate_release_notes: true/);
 
     expect(() =>
       validateReleaseWorkflow(
