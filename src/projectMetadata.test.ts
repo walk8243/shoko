@@ -821,6 +821,39 @@ function validateReleaseWorkflow(
           "release.yml must gate actions/github-script Draft Release creation with if: steps.verify.outputs.is_tag_release == 'true'",
         );
       }
+      const hasAppVersionEnv = stepLines.some((line) =>
+        /^\s*APP_VERSION:\s*['"]?\$\{\{\s*steps\.verify\.outputs\.app_version\s*\}\}['"]?\s*(?:#.*)?$/.test(
+          line,
+        ),
+      );
+      if (!hasAppVersionEnv) {
+        throw new Error(
+          `release.yml Draft Release step must bind env APP_VERSION to \${{ steps.verify.outputs.app_version }}`,
+        );
+      }
+      const stepJoined = stepLines.join('\n');
+      if (!stepJoined.includes('scripts/release-notes.mjs')) {
+        throw new Error(
+          'release.yml Draft Release step must import scripts/release-notes.mjs',
+        );
+      }
+      if (!stepJoined.includes('formatReleaseDownloadGuide')) {
+        throw new Error(
+          'release.yml Draft Release step must call formatReleaseDownloadGuide',
+        );
+      }
+      if (!/^\s*body:\s*releaseBody\s*,?\s*(?:#.*)?$/m.test(stepJoined)) {
+        throw new Error(
+          'release.yml createRelease call must pass body: releaseBody',
+        );
+      }
+      if (
+        !/^\s*generate_release_notes:\s*true\s*,?\s*(?:#.*)?$/m.test(stepJoined)
+      ) {
+        throw new Error(
+          'release.yml createRelease call must keep generate_release_notes: true',
+        );
+      }
       hasGatedReleaseScript = true;
     }
 
@@ -1449,10 +1482,22 @@ jobs:
         id: release
         if: steps.verify.outputs.is_tag_release == 'true'
         uses: actions/github-script@v9
+        env:
+          TAG_NAME: \${{ github.ref_name }}
+          APP_VERSION: \${{ steps.verify.outputs.app_version }}
         with:
           script: |
+            const { formatReleaseDownloadGuide } = await import(
+              pathToFileURL(path.resolve('scripts/release-notes.mjs')).href,
+            );
+            const releaseBody = formatReleaseDownloadGuide(appVersion, {
+              repository: \`\${context.repo.owner}/\${context.repo.repo}\`,
+              tagName,
+            });
             await github.rest.repos.createRelease({
+              body: releaseBody,
               draft: true,
+              generate_release_notes: true,
             });
   build:
     strategy:
@@ -1540,6 +1585,39 @@ jobs:
         ),
       ),
     ).toThrow(/is_tag_release == 'true'/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          APP_VERSION: \${{ steps.verify.outputs.app_version }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/APP_VERSION/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'scripts/release-notes.mjs',
+          'scripts/missing.mjs',
+        ),
+      ),
+    ).toThrow(/scripts\/release-notes\.mjs/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('              body: releaseBody,\n', ''),
+      ),
+    ).toThrow(/body: releaseBody/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'generate_release_notes: true,',
+          'generate_release_notes: false,',
+        ),
+      ),
+    ).toThrow(/generate_release_notes: true/);
 
     expect(() =>
       validateReleaseWorkflow(

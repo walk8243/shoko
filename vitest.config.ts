@@ -7,6 +7,7 @@ const NODE_TEST_INCLUDE = [
   'src/projectMetadata.test.ts',
   'src/styles/styles.test.ts',
   'src/versionBump.test.ts',
+  'src/releaseNotes.test.ts',
 ];
 
 export default defineConfig({
