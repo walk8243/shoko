@@ -14,6 +14,7 @@ import {
   updateCargoLockVersion,
   updateCargoTomlVersion,
   updateJsonManifestVersion,
+  verifyWorkspaceVersion,
 } from '../scripts/bump-version.mjs';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -617,28 +618,212 @@ describe('CLI インターフェースとサブプロセス実行', () => {
     expect(parseCliArgs(['--help'])).toEqual({
       help: true,
       dryRun: false,
+      verify: false,
+      tag: null,
+      githubActions: false,
       target: null,
     });
     expect(parseCliArgs(['-h'])).toEqual({
       help: true,
       dryRun: false,
+      verify: false,
+      tag: null,
+      githubActions: false,
       target: null,
     });
     expect(parseCliArgs(['patch', '--dry-run'])).toEqual({
       help: false,
       dryRun: true,
+      verify: false,
+      tag: null,
+      githubActions: false,
       target: { kind: 'relative', bump: 'patch' },
     });
     expect(parseCliArgs(['1.2.3'])).toEqual({
       help: false,
       dryRun: false,
+      verify: false,
+      tag: null,
+      githubActions: false,
       target: { kind: 'explicit', version: '1.2.3' },
+    });
+    expect(parseCliArgs(['--verify'])).toEqual({
+      help: false,
+      dryRun: false,
+      verify: true,
+      tag: null,
+      githubActions: false,
+      target: null,
+    });
+    expect(parseCliArgs(['--verify', '--tag', 'v1.2.3'])).toEqual({
+      help: false,
+      dryRun: false,
+      verify: true,
+      tag: 'v1.2.3',
+      githubActions: false,
+      target: null,
+    });
+    expect(
+      parseCliArgs(['--verify', '--tag=v1.2.3', '--github-actions']),
+    ).toEqual({
+      help: false,
+      dryRun: false,
+      verify: true,
+      tag: 'v1.2.3',
+      githubActions: true,
+      target: null,
     });
 
     expect(() => parseCliArgs([])).toThrow(/Missing version argument/);
     expect(() => parseCliArgs(['1.2.3', 'extra'])).toThrow(/Unexpected extra/);
-    expect(() => parseCliArgs(['--tag'])).toThrow(/Unknown option/);
+    expect(() => parseCliArgs(['--tag'])).toThrow(/requires a non-empty tag/);
+    expect(() => parseCliArgs(['--tag='])).toThrow(/requires a non-empty tag/);
+    expect(() => parseCliArgs(['--tag', '--verify'])).toThrow(
+      /requires a non-empty tag/,
+    );
+    expect(() =>
+      parseCliArgs(['--verify', '--tag', 'v1.0.0', '--tag=v1.0.0']),
+    ).toThrow(/Duplicate option: --tag/);
+    expect(() => parseCliArgs(['--tag', 'v1.2.3'])).toThrow(
+      /Option --tag requires --verify/,
+    );
+    expect(() => parseCliArgs(['--github-actions'])).toThrow(
+      /Option --github-actions requires --verify/,
+    );
+    expect(() => parseCliArgs(['--verify', '--dry-run'])).toThrow(
+      /Cannot combine --verify with --dry-run/,
+    );
+    expect(() => parseCliArgs(['--verify', '1.2.3'])).toThrow(
+      /Cannot combine --verify with version target/,
+    );
+    expect(() => parseCliArgs(['--verify', 'patch'])).toThrow(
+      /Cannot combine --verify with version target/,
+    );
     expect(() => parseCliArgs(['--force', '1.2.3'])).toThrow(/Unknown option/);
+  });
+
+  it('verifyWorkspaceVersion が整合・タグ照合・WiX MSI 上限・GITHUB_OUTPUT 出力を正しく検証する', () => {
+    const liveVerified = verifyWorkspaceVersion({ rootDir: ROOT_DIR });
+    expect(liveVerified.entries).toHaveLength(6);
+    expect(liveVerified.verifiedTag).toBeNull();
+    expect(liveVerified.isTagRelease).toBeNull();
+
+    withTempWorkspace(buildFixtureFiles(), (dir) => {
+      const ok = verifyWorkspaceVersion({ rootDir: dir, tag: 'v1.2.3' });
+      expect(ok.version).toBe('1.2.3');
+      expect(ok.verifiedTag).toBe('v1.2.3');
+
+      expect(() =>
+        verifyWorkspaceVersion({ rootDir: dir, tag: '1.2.3' }),
+      ).toThrow(/does not match manifest version/);
+      expect(() =>
+        verifyWorkspaceVersion({ rootDir: dir, tag: 'v1.2.4' }),
+      ).toThrow(/does not match manifest version/);
+
+      // GITHUB_OUTPUT: tag push
+      const tagOutputFile = path.join(dir, 'github_output_tag.txt');
+      let tagStdout = '';
+      expect(
+        runCli(['--verify', '--github-actions'], {
+          rootDir: dir,
+          env: {
+            EVENT_NAME: 'push',
+            REF_TYPE: 'tag',
+            REF_NAME: 'v1.2.3',
+            GITHUB_OUTPUT: tagOutputFile,
+          },
+          stdout: (msg) => {
+            tagStdout += msg;
+          },
+          stderr: () => {},
+        }),
+      ).toBe(0);
+      expect(tagStdout).toContain(
+        'Verified manifest version 1.2.3 (tag=v1.2.3, is_tag_release=true)',
+      );
+      expect(fs.readFileSync(tagOutputFile, 'utf8')).toBe(
+        'app_version=1.2.3\nis_tag_release=true\n',
+      );
+
+      // GITHUB_OUTPUT: tag mismatch must fail without writing output
+      const mismatchOutputFile = path.join(dir, 'github_output_mismatch.txt');
+      let mismatchErr = '';
+      expect(
+        runCli(['--verify', '--github-actions'], {
+          rootDir: dir,
+          env: {
+            EVENT_NAME: 'push',
+            REF_TYPE: 'tag',
+            REF_NAME: 'v9.9.9',
+            GITHUB_OUTPUT: mismatchOutputFile,
+          },
+          stdout: () => {},
+          stderr: (msg) => {
+            mismatchErr += msg;
+          },
+        }),
+      ).toBe(1);
+      expect(mismatchErr).toContain('does not match manifest version');
+      expect(fs.existsSync(mismatchOutputFile)).toBe(false);
+
+      // GITHUB_OUTPUT: workflow_dispatch
+      const dispatchOutputFile = path.join(dir, 'github_output_dispatch.txt');
+      expect(
+        runCli(['--verify', '--github-actions'], {
+          rootDir: dir,
+          env: {
+            EVENT_NAME: 'workflow_dispatch',
+            REF_TYPE: 'branch',
+            REF_NAME: 'main',
+            GITHUB_OUTPUT: dispatchOutputFile,
+          },
+          stdout: () => {},
+          stderr: () => {},
+        }),
+      ).toBe(0);
+      expect(fs.readFileSync(dispatchOutputFile, 'utf8')).toBe(
+        'app_version=1.2.3\nis_tag_release=false\n',
+      );
+
+      // GITHUB_OUTPUT unset must fail
+      expect(() =>
+        verifyWorkspaceVersion({
+          rootDir: dir,
+          githubActions: true,
+          env: {
+            EVENT_NAME: 'workflow_dispatch',
+            REF_TYPE: 'branch',
+            REF_NAME: 'main',
+          },
+        }),
+      ).toThrow(/GITHUB_OUTPUT environment variable is not set/);
+    });
+
+    // Drift must fail without modifying any file
+    withTempWorkspace(buildFixtureFiles({ cargoLock: '9.9.9' }), (dir) => {
+      const before = snapshotFiles(dir);
+      expect(() => verifyWorkspaceVersion({ rootDir: dir })).toThrow(
+        /Manifest version mismatch detected/,
+      );
+      expect(snapshotFiles(dir)).toEqual(before);
+    });
+
+    // Existing WiX MSI overflow must fail in verify mode
+    withTempWorkspace(
+      buildFixtureFiles({
+        packageJson: '256.0.0',
+        packageLockTop: '256.0.0',
+        packageLockRoot: '256.0.0',
+        tauriConf: '256.0.0',
+        cargoToml: '256.0.0',
+        cargoLock: '256.0.0',
+      }),
+      (dir) => {
+        expect(() => verifyWorkspaceVersion({ rootDir: dir })).toThrow(
+          /WiX MSI/,
+        );
+      },
+    );
   });
 
   it('runCli が --help / 更新成功時のリリース手順案内 / エラー終了コードを返す', () => {
@@ -651,7 +836,10 @@ describe('CLI インターフェースとサブプロセス実行', () => {
         stderr: () => {},
       }),
     ).toBe(0);
-    expect(helpOut).toContain('Usage: npm run version:bump');
+    expect(helpOut).toContain('Usage:');
+    expect(helpOut).toContain('npm run version:bump');
+    expect(helpOut).toContain('npm run version:check');
+    expect(helpOut).toContain('--verify');
 
     withTempWorkspace(buildFixtureFiles(), (dir) => {
       let stdout = '';
@@ -711,6 +899,27 @@ describe('CLI インターフェースとサブプロセス実行', () => {
         failed = true;
       }
       expect(failed).toBe(true);
+
+      const ghOutputPath = path.join(dir, 'gha_out.txt');
+      const verifyStdout = execFileSync(
+        process.execPath,
+        [tempScriptPath, '--verify', '--github-actions'],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            EVENT_NAME: 'push',
+            REF_TYPE: 'tag',
+            REF_NAME: 'v1.4.0',
+            GITHUB_OUTPUT: ghOutputPath,
+          },
+        },
+      );
+      expect(verifyStdout).toContain('Verified manifest version 1.4.0');
+      expect(fs.readFileSync(ghOutputPath, 'utf8')).toBe(
+        'app_version=1.4.0\nis_tag_release=true\n',
+      );
     });
   });
 });
