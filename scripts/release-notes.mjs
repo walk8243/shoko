@@ -5,6 +5,10 @@ export const DEFAULT_WINDOWS_WIX_LOCALE = 'ja-JP';
 
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function validateRepository(repository) {
   if (typeof repository !== 'string' || !REPOSITORY_PATTERN.test(repository)) {
     throw new Error(
@@ -17,6 +21,11 @@ function validateRepository(repository) {
       `Invalid GitHub repository identifier: ${JSON.stringify(repository)}. Path segments "." and ".." are not allowed.`,
     );
   }
+  if (repo?.endsWith('.git')) {
+    throw new Error(
+      `Invalid GitHub repository identifier: ${JSON.stringify(repository)}. Repository name must not end with ".git".`,
+    );
+  }
   return repository;
 }
 
@@ -26,6 +35,11 @@ function validateRepository(repository) {
  * omitted from the release-notes table (they remain attached under Assets).
  */
 export function buildReleaseDownloadEntries(version, options = {}) {
+  if (!isPlainObject(options)) {
+    throw new Error(
+      `Invalid release download options: expected a plain object, got ${JSON.stringify(options)}.`,
+    );
+  }
   const parsed = parseStrictSemver(version, 'release version');
   const v = parsed.version;
   const expectedTag = `v${v}`;
