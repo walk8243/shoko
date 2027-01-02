@@ -166,7 +166,7 @@ GitHub Actions の `Release` ワークフローを手動実行（または `gh w
 ### バージョンリリース手順（`v*` タグ）
 1. `npm run version:bump -- <バージョン>`（例: `npm run version:bump -- 1.1.0` または `npm run version:bump -- minor`、事前確認は `--dry-run`）を実行して全 5 マニフェスト（`package.json`・`package-lock.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml`・`src-tauri/Cargo.lock`）を同一の SemVer に一括更新し、`npm run version:check` で整合・WiX MSI 上限（`255.255.65535`）を確認したうえで Pull Request 経由で `main` へマージ
 2. 対象コミットに `v<バージョン>` タグ（例: `v1.1.0`）を作成して push（`git tag v1.1.0 && git push origin v1.1.0`）
-3. `prepare` ジョブで `node scripts/bump-version.mjs --verify --github-actions` によるマニフェスト整合・WiX MSI 上限・タグ一致検証および単一の **Draft（下書き）GitHub Release** 作成が行われ、`build` ジョブで全 4 ターゲットの成果物が添付される
+3. `prepare` ジョブで `node scripts/bump-version.mjs --verify --github-actions` によるマニフェスト整合・WiX MSI 上限・タグ一致検証および、直リンク付きの OS・CPU 別主要ファイル対応表（`.app.tar.gz`・`.AppImage` を除く 6 ファイル）を自動生成リリースノート上部に挿入した単一の **Draft（下書き）GitHub Release** 作成が行われ、`build` ジョブで全 4 ターゲットの成果物が添付される
 4. GitHub Releases 画面で添付ファイルと自動生成されたリリースノートを確認し、手動で **Publish release** を実行して公開する
 
 ## 使用方法
