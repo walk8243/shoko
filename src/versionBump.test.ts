@@ -678,6 +678,12 @@ describe('CLI インターフェースとサブプロセス実行', () => {
     expect(() => parseCliArgs(['1.2.3', 'extra'])).toThrow(/Unexpected extra/);
     expect(() => parseCliArgs(['--tag'])).toThrow(/requires a non-empty tag/);
     expect(() => parseCliArgs(['--tag='])).toThrow(/requires a non-empty tag/);
+    expect(() => parseCliArgs(['--verify', '--tag', '   '])).toThrow(
+      /requires a non-empty tag/,
+    );
+    expect(() => parseCliArgs(['--verify', '--tag=   '])).toThrow(
+      /requires a non-empty tag/,
+    );
     expect(() => parseCliArgs(['--tag', '--verify'])).toThrow(
       /requires a non-empty tag/,
     );
@@ -687,13 +693,22 @@ describe('CLI インターフェースとサブプロセス実行', () => {
     expect(() => parseCliArgs(['--tag', 'v1.2.3'])).toThrow(
       /Option --tag requires --verify/,
     );
+    expect(() => parseCliArgs(['1.2.3', '--tag', 'v1.2.3'])).toThrow(
+      /Option --tag requires --verify/,
+    );
     expect(() => parseCliArgs(['--github-actions'])).toThrow(
+      /Option --github-actions requires --verify/,
+    );
+    expect(() => parseCliArgs(['1.2.3', '--github-actions'])).toThrow(
       /Option --github-actions requires --verify/,
     );
     expect(() => parseCliArgs(['--verify', '--dry-run'])).toThrow(
       /Cannot combine --verify with --dry-run/,
     );
     expect(() => parseCliArgs(['--verify', '1.2.3'])).toThrow(
+      /Cannot combine --verify with version target/,
+    );
+    expect(() => parseCliArgs(['1.2.3', '--verify'])).toThrow(
       /Cannot combine --verify with version target/,
     );
     expect(() => parseCliArgs(['--verify', 'patch'])).toThrow(
@@ -785,7 +800,7 @@ describe('CLI インターフェースとサブプロセス実行', () => {
         'app_version=1.2.3\nis_tag_release=false\n',
       );
 
-      // GITHUB_OUTPUT unset must fail
+      // GITHUB_OUTPUT unset or whitespace-only must fail
       expect(() =>
         verifyWorkspaceVersion({
           rootDir: dir,
@@ -797,6 +812,72 @@ describe('CLI インターフェースとサブプロセス実行', () => {
           },
         }),
       ).toThrow(/GITHUB_OUTPUT environment variable is not set/);
+      expect(() =>
+        verifyWorkspaceVersion({
+          rootDir: dir,
+          githubActions: true,
+          env: {
+            EVENT_NAME: 'workflow_dispatch',
+            REF_TYPE: 'branch',
+            REF_NAME: 'main',
+            GITHUB_OUTPUT: '   ',
+          },
+        }),
+      ).toThrow(/GITHUB_OUTPUT environment variable is not set/);
+
+      // GITHUB_OUTPUT: push tag event with missing REF_NAME must fail without writing output
+      const missingRefOutputFile = path.join(dir, 'github_output_noref.txt');
+      expect(() =>
+        verifyWorkspaceVersion({
+          rootDir: dir,
+          githubActions: true,
+          env: {
+            EVENT_NAME: 'push',
+            REF_TYPE: 'tag',
+            GITHUB_OUTPUT: missingRefOutputFile,
+          },
+        }),
+      ).toThrow(/does not match manifest version/);
+      expect(fs.existsSync(missingRefOutputFile)).toBe(false);
+
+      // GITHUB_OUTPUT: workflow_dispatch triggered from a tag ref still sets is_tag_release=false
+      const dispatchOnTagFile = path.join(
+        dir,
+        'github_output_dispatch_tag.txt',
+      );
+      const dispatchOnTagRes = verifyWorkspaceVersion({
+        rootDir: dir,
+        tag: 'v1.2.3',
+        githubActions: true,
+        env: {
+          EVENT_NAME: 'workflow_dispatch',
+          REF_TYPE: 'tag',
+          REF_NAME: 'v1.2.3',
+          GITHUB_OUTPUT: dispatchOnTagFile,
+        },
+      });
+      expect(dispatchOnTagRes.verifiedTag).toBe('v1.2.3');
+      expect(dispatchOnTagRes.isTagRelease).toBe(false);
+      expect(fs.readFileSync(dispatchOnTagFile, 'utf8')).toBe(
+        'app_version=1.2.3\nis_tag_release=false\n',
+      );
+
+      // GITHUB_OUTPUT: existing file without trailing newline gets a newline separator prepended
+      const existingNoLfFile = path.join(dir, 'github_output_no_lf.txt');
+      fs.writeFileSync(existingNoLfFile, 'previous_key=previous_value', 'utf8');
+      verifyWorkspaceVersion({
+        rootDir: dir,
+        githubActions: true,
+        env: {
+          EVENT_NAME: 'push',
+          REF_TYPE: 'tag',
+          REF_NAME: 'v1.2.3',
+          GITHUB_OUTPUT: existingNoLfFile,
+        },
+      });
+      expect(fs.readFileSync(existingNoLfFile, 'utf8')).toBe(
+        'previous_key=previous_value\napp_version=1.2.3\nis_tag_release=true\n',
+      );
     });
 
     // Drift must fail without modifying any file

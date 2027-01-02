@@ -698,34 +698,96 @@ function validateReleaseWorkflow(
     throw new Error('release.yml must not hardcode draft: false');
   }
 
-  // 5. 各ステップのガード・キャッシュ分離・署名/アップデータ無効化・Linux AppImage環境変数の検証
+  // 5. ジョブ出力互換性・各ステップのガード・キャッシュ分離・署名/アップデータ無効化・Linux AppImage環境変数の検証
+  let jobIndent: number | undefined;
+  let currentJob: string | undefined;
+  let jobChildIndent: number | undefined;
+  let inJobOutputs = false;
+  let inJobSteps = false;
   let stepIndent: number | undefined;
   let stepLines: string[] = [];
-  let hasUnifiedVerifyStep = false;
+  const prepareOutputLines: string[] = [];
+  let verifyStepCount = 0;
   let hasGatedReleaseScript = false;
   let hasValidTauriActionStep = false;
   let hasMatrixKeyedRustCache = false;
   let hasGatedUploadArtifact = false;
 
   const flushStep = () => {
-    if (stepLines.length === 0) {
+    if (stepLines.length === 0 || stepIndent === undefined) {
+      stepLines = [];
       return;
     }
 
-    const isVerifyStep = stepLines.some((line) =>
-      /^\s*(?:-\s+)?id:\s*['"]?verify['"]?\s*(?:#.*)?$/.test(line),
+    const currentStepIndent = stepIndent;
+    const normalizedStepLines = stepLines.map((line, index) => {
+      if (index === 0) {
+        const dashMatch = /^(\s*)-\s(.*)$/.exec(line);
+        if (dashMatch?.[1] !== undefined && dashMatch[2] !== undefined) {
+          return `${dashMatch[1]}  ${dashMatch[2]}`;
+        }
+      }
+      return line;
+    });
+    const stepKeyIndent = currentStepIndent + 2;
+
+    if (currentJob === 'prepare') {
+      const runsNpmInstall = normalizedStepLines.some((line) =>
+        /\bnpm\s+(?:ci|install|i)\b/.test(line.split('#')[0] ?? ''),
+      );
+      if (runsNpmInstall) {
+        throw new Error(
+          'release.yml prepare job must remain zero-dependency and not run npm ci / npm install',
+        );
+      }
+    }
+
+    const isVerifyStep = normalizedStepLines.some(
+      (line) =>
+        getYamlIndent(line) === stepKeyIndent &&
+        /^\s*id:\s*['"]?verify['"]?\s*(?:#.*)?$/.test(line),
     );
     if (isVerifyStep) {
-      const runsUnifiedVerify = stepLines.some((line) =>
-        /^\s*(?:-\s+)?run:\s*['"]?node scripts\/bump-version\.mjs --verify --github-actions['"]?\s*(?:#.*)?$/.test(
-          line,
-        ),
+      if (currentJob !== 'prepare') {
+        throw new Error(
+          'release.yml id: verify step must be defined inside the prepare job',
+        );
+      }
+      const hasIfCondition = normalizedStepLines.some(
+        (line) =>
+          getYamlIndent(line) === stepKeyIndent && /^\s*if:\s*/.test(line),
+      );
+      if (hasIfCondition) {
+        throw new Error(
+          'release.yml verify step must run unconditionally without an if guard',
+        );
+      }
+      const runsUnifiedVerify = normalizedStepLines.some(
+        (line) =>
+          getYamlIndent(line) === stepKeyIndent &&
+          /^\s*run:\s*['"]?node scripts\/bump-version\.mjs --verify --github-actions['"]?\s*(?:#.*)?$/.test(
+            line,
+          ),
       );
       if (!runsUnifiedVerify) {
         throw new Error(
           'release.yml verify step must run "node scripts/bump-version.mjs --verify --github-actions"',
         );
       }
+
+      const verifyEnvLines: string[] = [];
+      let inVerifyEnv = false;
+      for (const line of normalizedStepLines) {
+        const lineIndent = getYamlIndent(line);
+        if (lineIndent === stepKeyIndent) {
+          inVerifyEnv = /^\s*env:\s*(?:#.*)?$/.test(line);
+          continue;
+        }
+        if (inVerifyEnv && lineIndent > stepKeyIndent) {
+          verifyEnvLines.push(line);
+        }
+      }
+
       const requiredEnvBindings: readonly (readonly [string, string])[] = [
         ['EVENT_NAME', 'github.event_name'],
         ['REF_TYPE', 'github.ref_type'],
@@ -736,13 +798,13 @@ function validateReleaseWorkflow(
         const bindingPattern = new RegExp(
           `^\\s*${envKey}:\\s*['"]?\\$\\{\\{\\s*${escapedExpr}\\s*\\}\\}['"]?\\s*(?:#.*)?$`,
         );
-        if (!stepLines.some((line) => bindingPattern.test(line))) {
+        if (!verifyEnvLines.some((line) => bindingPattern.test(line))) {
           throw new Error(
             `release.yml verify step must bind env ${envKey} to \${{ ${expr} }}`,
           );
         }
       }
-      hasUnifiedVerifyStep = true;
+      verifyStepCount++;
     }
 
     const usesGithubScript = stepLines.some((line) =>
@@ -842,12 +904,58 @@ function validateReleaseWorkflow(
     stepLines = [];
   };
 
-  for (const rawLine of lines) {
+  for (const rawLine of lines.slice(jobsLineIndex + 1)) {
     const trimmed = rawLine.trim();
     if (trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
     const indent = getYamlIndent(rawLine);
+    if (indent === 0) {
+      flushStep();
+      stepIndent = undefined;
+      break;
+    }
+
+    if (jobIndent === undefined) {
+      jobIndent = indent;
+    }
+
+    if (indent === jobIndent) {
+      flushStep();
+      stepIndent = undefined;
+      inJobOutputs = false;
+      inJobSteps = false;
+      jobChildIndent = undefined;
+      const jobMatch = /^([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(trimmed);
+      currentJob = jobMatch?.[1];
+      continue;
+    }
+
+    if (currentJob === undefined || indent < jobIndent) {
+      continue;
+    }
+
+    if (jobChildIndent === undefined || indent < jobChildIndent) {
+      jobChildIndent = indent;
+    }
+
+    if (indent === jobChildIndent) {
+      flushStep();
+      stepIndent = undefined;
+      inJobOutputs = /^outputs:\s*(?:#.*)?$/.test(trimmed);
+      inJobSteps = /^steps:\s*(?:#.*)?$/.test(trimmed);
+      continue;
+    }
+
+    if (inJobOutputs && currentJob === 'prepare') {
+      prepareOutputLines.push(rawLine);
+      continue;
+    }
+
+    if (!inJobSteps) {
+      continue;
+    }
+
     const isListItem = /^\s*-\s+/.test(rawLine);
 
     if (stepIndent !== undefined && indent <= stepIndent) {
@@ -867,10 +975,26 @@ function validateReleaseWorkflow(
   }
   flushStep();
 
-  if (!hasUnifiedVerifyStep) {
+  if (verifyStepCount !== 1) {
     throw new Error(
-      'release.yml must define an id: verify step running "node scripts/bump-version.mjs --verify --github-actions"',
+      `release.yml must define exactly 1 id: verify step in prepare job running "node scripts/bump-version.mjs --verify --github-actions", found ${verifyStepCount}`,
     );
+  }
+  const requiredPrepareOutputs: readonly (readonly [string, string])[] = [
+    ['app_version', 'steps.verify.outputs.app_version'],
+    ['is_tag_release', 'steps.verify.outputs.is_tag_release'],
+    ['release_id', 'steps.release.outputs.release_id'],
+  ];
+  for (const [outputKey, expr] of requiredPrepareOutputs) {
+    const escapedExpr = expr.replace(/\./g, '\\.');
+    const outputPattern = new RegExp(
+      `^\\s*${outputKey}:\\s*['"]?\\$\\{\\{\\s*${escapedExpr}\\s*\\}\\}['"]?\\s*(?:#.*)?$`,
+    );
+    if (!prepareOutputLines.some((line) => outputPattern.test(line))) {
+      throw new Error(
+        `release.yml prepare job outputs must expose ${outputKey}: \${{ ${expr} }}`,
+      );
+    }
   }
   if (!hasGatedReleaseScript) {
     throw new Error(
@@ -1309,6 +1433,10 @@ permissions:
   contents: read
 jobs:
   prepare:
+    outputs:
+      app_version: \${{ steps.verify.outputs.app_version }}
+      is_tag_release: \${{ steps.verify.outputs.is_tag_release }}
+      release_id: \${{ steps.release.outputs.release_id }}
     steps:
       - name: Validate manifest versions and tag
         id: verify
@@ -1318,6 +1446,7 @@ jobs:
           REF_NAME: \${{ github.ref_name }}
         run: node scripts/bump-version.mjs --verify --github-actions
       - name: Create release
+        id: release
         if: steps.verify.outputs.is_tag_release == 'true'
         uses: actions/github-script@v9
         with:
@@ -1453,6 +1582,66 @@ jobs:
         ),
       ),
     ).toThrow(/REF_NAME/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('        env:\n', '        with:\n'),
+      ),
+    ).toThrow(/bind env EVENT_NAME/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '        id: verify\n',
+          "        id: verify\n        if: github.event_name == 'push'\n",
+        ),
+      ),
+    ).toThrow(/without an if guard/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '    steps:\n      - name: Validate manifest versions and tag',
+          '    steps:\n      - name: Install deps\n        run: npm ci\n      - name: Validate manifest versions and tag',
+        ),
+      ),
+    ).toThrow(/not run npm ci/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `      app_version: \${{ steps.verify.outputs.app_version }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/app_version/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `      is_tag_release: \${{ steps.verify.outputs.is_tag_release }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/is_tag_release/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '      - name: Rust cache',
+          '      - name: Misplaced verify\n        id: verify\n        run: node scripts/bump-version.mjs --verify --github-actions\n      - name: Rust cache',
+        ),
+      ),
+    ).toThrow(/inside the prepare job/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '      - name: Create release',
+          `      - name: Duplicate verify\n        id: verify\n        env:\n          EVENT_NAME: \${{ github.event_name }}\n          REF_TYPE: \${{ github.ref_type }}\n          REF_NAME: \${{ github.ref_name }}\n        run: node scripts/bump-version.mjs --verify --github-actions\n      - name: Create release`,
+        ),
+      ),
+    ).toThrow(/exactly 1 id: verify/);
 
     expect(() =>
       validateReleaseWorkflow(

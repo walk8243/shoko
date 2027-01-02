@@ -147,7 +147,11 @@ export function parseCliArgs(argv) {
         throw new Error('Duplicate option: --tag');
       }
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith('-') || next.length === 0) {
+      if (
+        next === undefined ||
+        next.startsWith('-') ||
+        next.trim().length === 0
+      ) {
         throw new Error('Option --tag requires a non-empty tag value.');
       }
       tag = next;
@@ -157,7 +161,7 @@ export function parseCliArgs(argv) {
         throw new Error('Duplicate option: --tag');
       }
       const value = arg.slice('--tag='.length);
-      if (value.length === 0) {
+      if (value.trim().length === 0) {
         throw new Error('Option --tag requires a non-empty tag value.');
       }
       tag = value;
@@ -1550,9 +1554,17 @@ export function verifyWorkspaceVersion(options = {}) {
       throw new Error('GITHUB_OUTPUT environment variable is not set.');
     }
 
+    let leadingNewline = '';
+    if (fs.existsSync(githubOutput)) {
+      const existingOutput = fs.readFileSync(githubOutput, 'utf8');
+      if (existingOutput.length > 0 && !existingOutput.endsWith('\n')) {
+        leadingNewline = '\n';
+      }
+    }
+
     fs.appendFileSync(
       githubOutput,
-      `app_version=${version}\nis_tag_release=${isTagRelease}\n`,
+      `${leadingNewline}app_version=${version}\nis_tag_release=${isTagRelease}\n`,
       'utf8',
     );
   }
