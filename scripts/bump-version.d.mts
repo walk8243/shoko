@@ -20,6 +20,9 @@ export type ParsedCliTarget =
 export interface ParsedCliArgs {
   readonly help: boolean;
   readonly dryRun: boolean;
+  readonly verify: boolean;
+  readonly tag: string | null;
+  readonly githubActions: boolean;
   readonly target: ParsedCliTarget | null;
 }
 
@@ -70,8 +73,24 @@ export interface BumpWorkspaceResult {
   readonly results: readonly WorkspaceManifestSummary[];
 }
 
+export interface VerifyWorkspaceOptions {
+  readonly rootDir?: string | undefined;
+  readonly tag?: string | undefined;
+  readonly githubActions?: boolean | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+}
+
+export interface VerifyWorkspaceResult {
+  readonly rootDir: string;
+  readonly version: string;
+  readonly entries: readonly VersionLocationEntry[];
+  readonly verifiedTag: string | null;
+  readonly isTagRelease: boolean | null;
+}
+
 export interface RunCliIo {
   readonly rootDir?: string | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
   readonly stdout?: ((message: string) => void) | undefined;
   readonly stderr?: ((message: string) => void) | undefined;
 }
@@ -116,5 +135,9 @@ export function updateCargoLockVersion(
 export function bumpWorkspaceVersion(
   options: BumpWorkspaceOptions,
 ): BumpWorkspaceResult;
+
+export function verifyWorkspaceVersion(
+  options?: VerifyWorkspaceOptions,
+): VerifyWorkspaceResult;
 
 export function runCli(argv: readonly string[], io?: RunCliIo): number;

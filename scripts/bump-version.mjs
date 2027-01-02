@@ -124,13 +124,47 @@ export function computeRelativeVersion(currentVersion, bumpKind) {
 export function parseCliArgs(argv) {
   let help = false;
   let dryRun = false;
+  let verify = false;
+  let githubActions = false;
+  let tag = null;
   const positional = [];
 
-  for (const arg of argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === undefined) {
+      continue;
+    }
     if (arg === '--help' || arg === '-h') {
       help = true;
     } else if (arg === '--dry-run') {
       dryRun = true;
+    } else if (arg === '--verify') {
+      verify = true;
+    } else if (arg === '--github-actions') {
+      githubActions = true;
+    } else if (arg === '--tag') {
+      if (tag !== null) {
+        throw new Error('Duplicate option: --tag');
+      }
+      const next = argv[i + 1];
+      if (
+        next === undefined ||
+        next.startsWith('-') ||
+        next.trim().length === 0
+      ) {
+        throw new Error('Option --tag requires a non-empty tag value.');
+      }
+      tag = next;
+      i++;
+    } else if (arg.startsWith('--tag=')) {
+      if (tag !== null) {
+        throw new Error('Duplicate option: --tag');
+      }
+      const value = arg.slice('--tag='.length);
+      if (value.trim().length === 0) {
+        throw new Error('Option --tag requires a non-empty tag value.');
+      }
+      tag = value;
     } else if (arg.startsWith('-')) {
       throw new Error(`Unknown option: ${arg}`);
     } else {
@@ -142,8 +176,39 @@ export function parseCliArgs(argv) {
     return {
       help: true,
       dryRun,
+      verify,
+      tag,
+      githubActions,
       target: null,
     };
+  }
+
+  if (verify) {
+    if (dryRun) {
+      throw new Error(
+        'Cannot combine --verify with --dry-run (--verify is already read-only).',
+      );
+    }
+    if (positional.length > 0) {
+      throw new Error(
+        `Cannot combine --verify with version target argument(s): ${positional.join(' ')}.`,
+      );
+    }
+    return {
+      help: false,
+      dryRun: false,
+      verify: true,
+      tag,
+      githubActions,
+      target: null,
+    };
+  }
+
+  if (tag !== null) {
+    throw new Error('Option --tag requires --verify.');
+  }
+  if (githubActions) {
+    throw new Error('Option --github-actions requires --verify.');
   }
 
   if (positional.length === 0) {
@@ -169,6 +234,9 @@ export function parseCliArgs(argv) {
     return {
       help: false,
       dryRun,
+      verify: false,
+      tag: null,
+      githubActions: false,
       target: {
         kind: 'relative',
         bump: rawTarget,
@@ -180,6 +248,9 @@ export function parseCliArgs(argv) {
   return {
     help: false,
     dryRun,
+    verify: false,
+    tag: null,
+    githubActions: false,
     target: {
       kind: 'explicit',
       version: parsed.version,
@@ -1421,13 +1492,105 @@ export function bumpWorkspaceVersion(options) {
   };
 }
 
+export function verifyWorkspaceVersion(options = {}) {
+  const rootDir = options.rootDir ?? DEFAULT_ROOT_DIR;
+  const githubActions = Boolean(options.githubActions);
+  const env = options.env ?? process.env;
+
+  const files = new Map();
+  for (const relPath of MANIFEST_PATHS) {
+    files.set(relPath, readRequiredManifest(rootDir, relPath));
+  }
+
+  const inspections = inspectAllManifests(files);
+  const entries = inspections.flatMap((item) => item.previousEntries);
+  const uniqueVersions = new Set(entries.map((entry) => entry.version));
+
+  if (uniqueVersions.size !== 1) {
+    const details = entries
+      .map((entry) => `  - ${entry.location}: ${entry.version}`)
+      .join('\n');
+    throw new Error(
+      `Manifest version mismatch detected across workspace manifests:\n${details}`,
+    );
+  }
+
+  const rawVersion = entries[0]?.version;
+  if (rawVersion === undefined) {
+    throw new Error('Failed to determine current manifest version.');
+  }
+
+  const version = parseStrictSemver(rawVersion, 'manifest version').version;
+  const expectedTag = `v${version}`;
+  let verifiedTag = null;
+
+  if (options.tag !== undefined) {
+    if (typeof options.tag !== 'string' || options.tag !== expectedTag) {
+      throw new Error(
+        `Git tag "${String(options.tag)}" does not match manifest version "${version}" (expected "${expectedTag}").`,
+      );
+    }
+    verifiedTag = options.tag;
+  }
+
+  let isTagRelease = null;
+  if (githubActions) {
+    const eventName = env.EVENT_NAME ?? '';
+    const refType = env.REF_TYPE ?? '';
+    const refName = env.REF_NAME ?? '';
+    isTagRelease = eventName === 'push' && refType === 'tag';
+
+    if (isTagRelease) {
+      if (refName !== expectedTag) {
+        throw new Error(
+          `Git tag "${refName}" does not match manifest version "${version}" (expected "${expectedTag}").`,
+        );
+      }
+      verifiedTag = refName;
+    }
+
+    const githubOutput = env.GITHUB_OUTPUT;
+    if (typeof githubOutput !== 'string' || githubOutput.trim().length === 0) {
+      throw new Error('GITHUB_OUTPUT environment variable is not set.');
+    }
+
+    let leadingNewline = '';
+    if (fs.existsSync(githubOutput)) {
+      const existingOutput = fs.readFileSync(githubOutput, 'utf8');
+      if (existingOutput.length > 0 && !existingOutput.endsWith('\n')) {
+        leadingNewline = '\n';
+      }
+    }
+
+    fs.appendFileSync(
+      githubOutput,
+      `${leadingNewline}app_version=${version}\nis_tag_release=${isTagRelease}\n`,
+      'utf8',
+    );
+  }
+
+  return {
+    rootDir,
+    version,
+    entries,
+    verifiedTag,
+    isTagRelease,
+  };
+}
+
 function formatUsage() {
   return [
-    'Usage: npm run version:bump -- <x.y.z | major | minor | patch> [--dry-run]',
+    'Usage:',
+    '  npm run version:bump -- <x.y.z | major | minor | patch> [--dry-run]',
+    '  npm run version:check',
+    '  node scripts/bump-version.mjs --verify [--tag <vX.Y.Z>] [--github-actions]',
     '',
     'Options:',
-    '  --dry-run   Validate manifests and preview changes without modifying files.',
-    '  -h, --help  Show this help message.',
+    '  --dry-run         Validate manifests and preview changes without modifying files.',
+    '  --verify          Read-only verification of all 5 manifests (6 locations).',
+    '  --tag <vX.Y.Z>    Verify that the given Git tag matches the manifest version (requires --verify).',
+    '  --github-actions  Verify tag on push-tag events and write app_version/is_tag_release to GITHUB_OUTPUT (requires --verify).',
+    '  -h, --help        Show this help message.',
     '',
     'Rules:',
     '  - Strict SemVer only (MAJOR.MINOR.PATCH; no "v" prefix, leading zeros, or pre-release tags).',
@@ -1459,9 +1622,41 @@ export function runCli(argv, io = {}) {
 
   try {
     const parsedArgs = parseCliArgs(argv);
-    if (parsedArgs.help || parsedArgs.target === null) {
+    if (parsedArgs.help) {
       stdout(formatUsage());
       return 0;
+    }
+
+    if (parsedArgs.verify) {
+      const verified = verifyWorkspaceVersion({
+        rootDir: io.rootDir,
+        tag: parsedArgs.tag ?? undefined,
+        githubActions: parsedArgs.githubActions,
+        env: io.env,
+      });
+
+      const details = [];
+      if (verified.verifiedTag !== null) {
+        details.push(`tag=${verified.verifiedTag}`);
+      }
+      if (verified.isTagRelease !== null) {
+        details.push(`is_tag_release=${verified.isTagRelease}`);
+      }
+      const suffix = details.length > 0 ? ` (${details.join(', ')})` : '';
+      const lines = [
+        `Verified manifest version ${verified.version}${suffix}`,
+        ...verified.entries.map(
+          (entry) => `  - ${entry.location}: ${entry.version}`,
+        ),
+      ];
+      stdout(`${lines.join('\n')}\n`);
+      return 0;
+    }
+
+    if (parsedArgs.target === null) {
+      throw new Error(
+        'Missing version argument. Expected <x.y.z | major | minor | patch>.',
+      );
     }
 
     const targetValue =

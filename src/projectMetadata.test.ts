@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import {
+  parseStrictSemver,
+  updateCargoLockVersion,
+  verifyWorkspaceVersion,
+} from '../scripts/bump-version.mjs';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(TEST_DIR, '..');
@@ -88,10 +93,6 @@ interface CiSetupNodeStep {
 
 function readUtf8(relativePath: string): string {
   return fs.readFileSync(path.join(ROOT_DIR, relativePath), 'utf8');
-}
-
-function isStrictSemver(version: string): boolean {
-  return /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version);
 }
 
 function extractCargoPackageStringField(
@@ -219,65 +220,6 @@ function deriveTauriDefaultWixUpgradeCode(productName: string): string {
     hex.slice(16, 20),
     hex.slice(20, 32),
   ].join('-');
-}
-
-function extractCargoLockPackageVersion(
-  cargoLock: string,
-  packageName: string,
-): string {
-  const matchedVersions: string[] = [];
-  let inPackageBlock = false;
-  let currentName: string | undefined;
-  let currentVersion: string | undefined;
-
-  const flushBlock = () => {
-    if (inPackageBlock && currentName === packageName) {
-      if (currentVersion === undefined) {
-        throw new Error(
-          `Cargo.lock [[package]] "${packageName}" is missing version`,
-        );
-      }
-      matchedVersions.push(currentVersion);
-    }
-    currentName = undefined;
-    currentVersion = undefined;
-  };
-
-  for (const rawLine of cargoLock.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.length === 0 || line.startsWith('#')) {
-      continue;
-    }
-    if (line.startsWith('[')) {
-      flushBlock();
-      inPackageBlock = line === '[[package]]';
-      continue;
-    }
-    if (!inPackageBlock) {
-      continue;
-    }
-    const nameMatch = /^name\s*=\s*"([^"]*)"\s*$/.exec(line);
-    if (nameMatch?.[1] !== undefined) {
-      currentName = nameMatch[1];
-      continue;
-    }
-    const versionMatch = /^version\s*=\s*"([^"]*)"\s*$/.exec(line);
-    if (versionMatch?.[1] !== undefined) {
-      currentVersion = versionMatch[1];
-    }
-  }
-  flushBlock();
-
-  if (matchedVersions.length !== 1) {
-    throw new Error(
-      `Expected exactly 1 Cargo.lock entry for "${packageName}", found ${matchedVersions.length}`,
-    );
-  }
-  const version = matchedVersions[0];
-  if (version === undefined) {
-    throw new Error(`Cargo.lock entry for "${packageName}" has no version`);
-  }
-  return version;
 }
 
 function parseNodeVersionFile(raw: string): number {
@@ -756,17 +698,113 @@ function validateReleaseWorkflow(
     throw new Error('release.yml must not hardcode draft: false');
   }
 
-  // 5. 各ステップのガード・キャッシュ分離・署名/アップデータ無効化・Linux AppImage環境変数の検証
+  // 5. ジョブ出力互換性・各ステップのガード・キャッシュ分離・署名/アップデータ無効化・Linux AppImage環境変数の検証
+  let jobIndent: number | undefined;
+  let currentJob: string | undefined;
+  let jobChildIndent: number | undefined;
+  let inJobOutputs = false;
+  let inJobSteps = false;
   let stepIndent: number | undefined;
   let stepLines: string[] = [];
+  const prepareOutputLines: string[] = [];
+  let verifyStepCount = 0;
   let hasGatedReleaseScript = false;
   let hasValidTauriActionStep = false;
   let hasMatrixKeyedRustCache = false;
   let hasGatedUploadArtifact = false;
 
   const flushStep = () => {
-    if (stepLines.length === 0) {
+    if (stepLines.length === 0 || stepIndent === undefined) {
+      stepLines = [];
       return;
+    }
+
+    const currentStepIndent = stepIndent;
+    const normalizedStepLines = stepLines.map((line, index) => {
+      if (index === 0) {
+        const dashMatch = /^(\s*)-\s(.*)$/.exec(line);
+        if (dashMatch?.[1] !== undefined && dashMatch[2] !== undefined) {
+          return `${dashMatch[1]}  ${dashMatch[2]}`;
+        }
+      }
+      return line;
+    });
+    const stepKeyIndent = currentStepIndent + 2;
+
+    if (currentJob === 'prepare') {
+      const runsNpmInstall = normalizedStepLines.some((line) =>
+        /\bnpm\s+(?:ci|install|i)\b/.test(line.split('#')[0] ?? ''),
+      );
+      if (runsNpmInstall) {
+        throw new Error(
+          'release.yml prepare job must remain zero-dependency and not run npm ci / npm install',
+        );
+      }
+    }
+
+    const isVerifyStep = normalizedStepLines.some(
+      (line) =>
+        getYamlIndent(line) === stepKeyIndent &&
+        /^\s*id:\s*['"]?verify['"]?\s*(?:#.*)?$/.test(line),
+    );
+    if (isVerifyStep) {
+      if (currentJob !== 'prepare') {
+        throw new Error(
+          'release.yml id: verify step must be defined inside the prepare job',
+        );
+      }
+      const hasIfCondition = normalizedStepLines.some(
+        (line) =>
+          getYamlIndent(line) === stepKeyIndent && /^\s*if:\s*/.test(line),
+      );
+      if (hasIfCondition) {
+        throw new Error(
+          'release.yml verify step must run unconditionally without an if guard',
+        );
+      }
+      const runsUnifiedVerify = normalizedStepLines.some(
+        (line) =>
+          getYamlIndent(line) === stepKeyIndent &&
+          /^\s*run:\s*['"]?node scripts\/bump-version\.mjs --verify --github-actions['"]?\s*(?:#.*)?$/.test(
+            line,
+          ),
+      );
+      if (!runsUnifiedVerify) {
+        throw new Error(
+          'release.yml verify step must run "node scripts/bump-version.mjs --verify --github-actions"',
+        );
+      }
+
+      const verifyEnvLines: string[] = [];
+      let inVerifyEnv = false;
+      for (const line of normalizedStepLines) {
+        const lineIndent = getYamlIndent(line);
+        if (lineIndent === stepKeyIndent) {
+          inVerifyEnv = /^\s*env:\s*(?:#.*)?$/.test(line);
+          continue;
+        }
+        if (inVerifyEnv && lineIndent > stepKeyIndent) {
+          verifyEnvLines.push(line);
+        }
+      }
+
+      const requiredEnvBindings: readonly (readonly [string, string])[] = [
+        ['EVENT_NAME', 'github.event_name'],
+        ['REF_TYPE', 'github.ref_type'],
+        ['REF_NAME', 'github.ref_name'],
+      ];
+      for (const [envKey, expr] of requiredEnvBindings) {
+        const escapedExpr = expr.replace(/\./g, '\\.');
+        const bindingPattern = new RegExp(
+          `^\\s*${envKey}:\\s*['"]?\\$\\{\\{\\s*${escapedExpr}\\s*\\}\\}['"]?\\s*(?:#.*)?$`,
+        );
+        if (!verifyEnvLines.some((line) => bindingPattern.test(line))) {
+          throw new Error(
+            `release.yml verify step must bind env ${envKey} to \${{ ${expr} }}`,
+          );
+        }
+      }
+      verifyStepCount++;
     }
 
     const usesGithubScript = stepLines.some((line) =>
@@ -866,12 +904,58 @@ function validateReleaseWorkflow(
     stepLines = [];
   };
 
-  for (const rawLine of lines) {
+  for (const rawLine of lines.slice(jobsLineIndex + 1)) {
     const trimmed = rawLine.trim();
     if (trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
     const indent = getYamlIndent(rawLine);
+    if (indent === 0) {
+      flushStep();
+      stepIndent = undefined;
+      break;
+    }
+
+    if (jobIndent === undefined) {
+      jobIndent = indent;
+    }
+
+    if (indent === jobIndent) {
+      flushStep();
+      stepIndent = undefined;
+      inJobOutputs = false;
+      inJobSteps = false;
+      jobChildIndent = undefined;
+      const jobMatch = /^([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(trimmed);
+      currentJob = jobMatch?.[1];
+      continue;
+    }
+
+    if (currentJob === undefined || indent < jobIndent) {
+      continue;
+    }
+
+    if (jobChildIndent === undefined || indent < jobChildIndent) {
+      jobChildIndent = indent;
+    }
+
+    if (indent === jobChildIndent) {
+      flushStep();
+      stepIndent = undefined;
+      inJobOutputs = /^outputs:\s*(?:#.*)?$/.test(trimmed);
+      inJobSteps = /^steps:\s*(?:#.*)?$/.test(trimmed);
+      continue;
+    }
+
+    if (inJobOutputs && currentJob === 'prepare') {
+      prepareOutputLines.push(rawLine);
+      continue;
+    }
+
+    if (!inJobSteps) {
+      continue;
+    }
+
     const isListItem = /^\s*-\s+/.test(rawLine);
 
     if (stepIndent !== undefined && indent <= stepIndent) {
@@ -891,6 +975,27 @@ function validateReleaseWorkflow(
   }
   flushStep();
 
+  if (verifyStepCount !== 1) {
+    throw new Error(
+      `release.yml must define exactly 1 id: verify step in prepare job running "node scripts/bump-version.mjs --verify --github-actions", found ${verifyStepCount}`,
+    );
+  }
+  const requiredPrepareOutputs: readonly (readonly [string, string])[] = [
+    ['app_version', 'steps.verify.outputs.app_version'],
+    ['is_tag_release', 'steps.verify.outputs.is_tag_release'],
+    ['release_id', 'steps.release.outputs.release_id'],
+  ];
+  for (const [outputKey, expr] of requiredPrepareOutputs) {
+    const escapedExpr = expr.replace(/\./g, '\\.');
+    const outputPattern = new RegExp(
+      `^\\s*${outputKey}:\\s*['"]?\\$\\{\\{\\s*${escapedExpr}\\s*\\}\\}['"]?\\s*(?:#.*)?$`,
+    );
+    if (!prepareOutputLines.some((line) => outputPattern.test(line))) {
+      throw new Error(
+        `release.yml prepare job outputs must expose ${outputKey}: \${{ ${expr} }}`,
+      );
+    }
+  }
   if (!hasGatedReleaseScript) {
     throw new Error(
       'release.yml must define a tag-gated actions/github-script step for single Draft Release creation',
@@ -944,31 +1049,21 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
       readUtf8('src-tauri/tauri.conf.json'),
     ) as TauriConfigManifest;
     const cargoToml = readUtf8('src-tauri/Cargo.toml');
-    const cargoLock = readUtf8('src-tauri/Cargo.lock');
 
     const rootLockPackage = packageLock.packages[''];
     expect(rootLockPackage).toBeDefined();
 
-    const versions: Record<string, string | undefined> = {
-      'package.json': packageJson.version,
-      'package-lock.json (top-level)': packageLock.version,
-      'package-lock.json (packages[""])': rootLockPackage?.version,
-      'src-tauri/tauri.conf.json': tauriConf.version,
-      'src-tauri/Cargo.toml': extractCargoPackageStringField(
-        cargoToml,
-        'version',
-      ),
-      'src-tauri/Cargo.lock': extractCargoLockPackageVersion(
-        cargoLock,
-        'shoko',
-      ),
-    };
-
-    const expectedVersion = packageJson.version;
-    expect(isStrictSemver(expectedVersion)).toBe(true);
-    for (const [source, version] of Object.entries(versions)) {
-      expect(version, source).toBe(expectedVersion);
-    }
+    const verified = verifyWorkspaceVersion({ rootDir: ROOT_DIR });
+    expect(verified.entries).toHaveLength(6);
+    expect(parseStrictSemver(verified.version).version).toBe(
+      packageJson.version,
+    );
+    expect(packageLock.version).toBe(verified.version);
+    expect(rootLockPackage?.version).toBe(verified.version);
+    expect(tauriConf.version).toBe(verified.version);
+    expect(extractCargoPackageStringField(cargoToml, 'version')).toBe(
+      verified.version,
+    );
 
     expect(packageJson.name).toBe('shoko');
     expect(packageLock.name).toBe('shoko');
@@ -1173,10 +1268,13 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
     }
   });
 
-  it('version:bump スクリプト定義・型宣言・README.md の開発コマンドとリリース手順が整合している', () => {
+  it('version:bump / version:check スクリプト定義・型宣言・README.md の開発コマンドとCD・リリース手順が整合している', () => {
     const packageJson = JSON.parse(readUtf8('package.json')) as PackageManifest;
     expect(packageJson.scripts?.['version:bump']).toBe(
       'node scripts/bump-version.mjs',
+    );
+    expect(packageJson.scripts?.['version:check']).toBe(
+      'node scripts/bump-version.mjs --verify',
     );
 
     for (const relPath of [
@@ -1194,12 +1292,17 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
       ?.split('## CI')[0];
     expect(devCommandsSection).toBeDefined();
     expect(devCommandsSection).toContain('npm run version:bump');
+    expect(devCommandsSection).toContain('npm run version:check');
 
     const releaseStepsSection = readme
       .split('### バージョンリリース手順')[1]
       ?.split('## 使用方法')[0];
     expect(releaseStepsSection).toBeDefined();
     expect(releaseStepsSection).toContain('npm run version:bump');
+    expect(releaseStepsSection).toContain('npm run version:check');
+    expect(releaseStepsSection).toContain(
+      'node scripts/bump-version.mjs --verify --github-actions',
+    );
   });
 });
 
@@ -1231,8 +1334,11 @@ version = "9.9.9"
 name = "shoko"
 version = "1.2.3"
 `;
-    expect(extractCargoLockPackageVersion(cargoLock, 'shoko')).toBe('1.2.3');
-    expect(() => extractCargoLockPackageVersion(cargoLock, 'absent')).toThrow(
+    expect(
+      updateCargoLockVersion(cargoLock, null, 'shoko').previousEntries[0]
+        ?.version,
+    ).toBe('1.2.3');
+    expect(() => updateCargoLockVersion(cargoLock, null, 'absent')).toThrow(
       /Expected exactly 1/,
     );
 
@@ -1245,9 +1351,9 @@ version = "1.0.0"
 name = "shoko"
 version = "2.0.0"
 `;
-    expect(() =>
-      extractCargoLockPackageVersion(duplicateLock, 'shoko'),
-    ).toThrow(/Expected exactly 1/);
+    expect(() => updateCargoLockVersion(duplicateLock, null, 'shoko')).toThrow(
+      /Expected exactly 1/,
+    );
   });
 
   it('.node-version・engines・@types/nodeの不正形式を拒否する', () => {
@@ -1327,8 +1433,20 @@ permissions:
   contents: read
 jobs:
   prepare:
+    outputs:
+      app_version: \${{ steps.verify.outputs.app_version }}
+      is_tag_release: \${{ steps.verify.outputs.is_tag_release }}
+      release_id: \${{ steps.release.outputs.release_id }}
     steps:
+      - name: Validate manifest versions and tag
+        id: verify
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+          REF_TYPE: \${{ github.ref_type }}
+          REF_NAME: \${{ github.ref_name }}
+        run: node scripts/bump-version.mjs --verify --github-actions
       - name: Create release
+        id: release
         if: steps.verify.outputs.is_tag_release == 'true'
         uses: actions/github-script@v9
         with:
@@ -1422,6 +1540,108 @@ jobs:
         ),
       ),
     ).toThrow(/is_tag_release == 'true'/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('        id: verify\n', ''),
+      ),
+    ).toThrow(/id: verify/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'run: node scripts/bump-version.mjs --verify --github-actions',
+          'run: node --input-type=module',
+        ),
+      ),
+    ).toThrow(/bump-version\.mjs --verify --github-actions/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          EVENT_NAME: \${{ github.event_name }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/EVENT_NAME/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          REF_TYPE: \${{ github.ref_type }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/REF_TYPE/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `          REF_NAME: \${{ github.ref_name }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/REF_NAME/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('        env:\n', '        with:\n'),
+      ),
+    ).toThrow(/bind env EVENT_NAME/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '        id: verify\n',
+          "        id: verify\n        if: github.event_name == 'push'\n",
+        ),
+      ),
+    ).toThrow(/without an if guard/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '    steps:\n      - name: Validate manifest versions and tag',
+          '    steps:\n      - name: Install deps\n        run: npm ci\n      - name: Validate manifest versions and tag',
+        ),
+      ),
+    ).toThrow(/not run npm ci/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `      app_version: \${{ steps.verify.outputs.app_version }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/app_version/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          `      is_tag_release: \${{ steps.verify.outputs.is_tag_release }}\n`,
+          '',
+        ),
+      ),
+    ).toThrow(/is_tag_release/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '      - name: Rust cache',
+          '      - name: Misplaced verify\n        id: verify\n        run: node scripts/bump-version.mjs --verify --github-actions\n      - name: Rust cache',
+        ),
+      ),
+    ).toThrow(/inside the prepare job/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          '      - name: Create release',
+          `      - name: Duplicate verify\n        id: verify\n        env:\n          EVENT_NAME: \${{ github.event_name }}\n          REF_TYPE: \${{ github.ref_type }}\n          REF_NAME: \${{ github.ref_name }}\n        run: node scripts/bump-version.mjs --verify --github-actions\n      - name: Create release`,
+        ),
+      ),
+    ).toThrow(/exactly 1 id: verify/);
 
     expect(() =>
       validateReleaseWorkflow(
