@@ -1124,7 +1124,7 @@ jobs:
     }
 
     fn is_external_frontend_url(raw: &str) -> bool {
-        let Some((scheme, _rest)) = raw.split_once("://") else {
+        let Some((scheme, _rest)) = raw.split_once(':') else {
             return false;
         };
         let mut chars = scheme.chars();
@@ -1146,43 +1146,116 @@ jobs:
             ));
         }
 
-        let bytes = raw.as_bytes();
-        let has_windows_drive =
-            bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-        let is_abs = raw.starts_with('/') || raw.starts_with('\\') || has_windows_drive;
-
-        if is_abs {
-            let slash = raw.replace('\\', "/");
-            let trimmed = slash.trim_end_matches('/');
-            if trimmed.is_empty() {
-                Ok("/".to_string())
-            } else if has_windows_drive && trimmed.len() == 2 {
-                Ok(format!("{trimmed}/"))
+        let stripped_verbatim;
+        let effective = if let Some(rest) = raw
+            .strip_prefix(r"\\?\")
+            .or_else(|| raw.strip_prefix("//?/"))
+        {
+            if rest.len() >= 4
+                && rest[..3].eq_ignore_ascii_case("UNC")
+                && matches!(rest.as_bytes()[3], b'\\' | b'/')
+            {
+                stripped_verbatim = format!("//{}", &rest[4..]);
+                stripped_verbatim.as_str()
             } else {
-                Ok(trimmed.to_string())
+                rest
             }
         } else {
+            raw
+        };
+
+        let bytes = effective.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            if bytes.len() == 2 || !matches!(bytes[2], b'/' | b'\\') {
+                return Err(format!(
+                    "Windows drive-relative frontendDist path is not supported: {raw}"
+                ));
+            }
+            let drive = &effective[..2];
             let mut segments: Vec<&str> = Vec::new();
-            for seg in raw.split(['/', '\\']) {
+            for seg in effective[3..].split(['/', '\\']) {
                 match seg {
                     "" | "." => {}
                     ".." => {
-                        if let Some(last) = segments.last().copied()
-                            && last != ".."
-                        {
-                            segments.pop();
-                        } else {
-                            segments.push("..");
-                        }
+                        segments.pop();
                     }
                     normal => segments.push(normal),
                 }
             }
-            if segments.is_empty() {
-                Ok(".".to_string())
+            return if segments.is_empty() {
+                Ok(format!("{drive}/"))
             } else {
-                Ok(segments.join("/"))
+                Ok(format!("{drive}/{}", segments.join("/")))
+            };
+        }
+
+        let slash = effective.replace('\\', "/");
+        if let Some(after_unc) = slash.strip_prefix("//")
+            && !after_unc.starts_with('/')
+        {
+            let mut iter = after_unc.split('/');
+            let server = iter.next().unwrap_or("");
+            let share = iter.next().unwrap_or("");
+            if server.is_empty() || share.is_empty() {
+                return Err(format!(
+                    "incomplete UNC path in frontendDist configuration: {raw}"
+                ));
             }
+            let mut segments: Vec<&str> = Vec::new();
+            for seg in iter {
+                match seg {
+                    "" | "." => {}
+                    ".." => {
+                        segments.pop();
+                    }
+                    normal => segments.push(normal),
+                }
+            }
+            return if segments.is_empty() {
+                Ok(format!("//{server}/{share}"))
+            } else {
+                Ok(format!("//{server}/{share}/{}", segments.join("/")))
+            };
+        }
+
+        if let Some(after_root) = slash.strip_prefix('/') {
+            let mut segments: Vec<&str> = Vec::new();
+            for seg in after_root.split('/') {
+                match seg {
+                    "" | "." => {}
+                    ".." => {
+                        segments.pop();
+                    }
+                    normal => segments.push(normal),
+                }
+            }
+            return if segments.is_empty() {
+                Ok("/".to_string())
+            } else {
+                Ok(format!("/{}", segments.join("/")))
+            };
+        }
+
+        let mut segments: Vec<&str> = Vec::new();
+        for seg in slash.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    if let Some(last) = segments.last().copied()
+                        && last != ".."
+                    {
+                        segments.pop();
+                    } else {
+                        segments.push("..");
+                    }
+                }
+                normal => segments.push(normal),
+            }
+        }
+        if segments.is_empty() {
+            Ok(".".to_string())
+        } else {
+            Ok(segments.join("/"))
         }
     }
 
@@ -1328,11 +1401,11 @@ jobs:
         let mut watched = BTreeSet::new();
         for raw_entry in entries {
             let root_prefix = normalize_frontend_watch_root_path(raw_entry)?;
-            let entry_path = Path::new(raw_entry);
-            let fs_root = if entry_path.is_absolute() {
-                entry_path.to_path_buf()
+            let normalized_path = Path::new(&root_prefix);
+            let fs_root = if normalized_path.is_absolute() {
+                normalized_path.to_path_buf()
             } else {
-                manifest_dir.join(entry_path)
+                manifest_dir.join(normalized_path)
             };
             watched.insert(root_prefix.clone());
 
@@ -1413,6 +1486,11 @@ jobs:
             !prod_section.contains("generate_context!"),
             "production code must not call generate_context!"
         );
+        let forbidden_macro = concat!("tauri::", "generate_context!");
+        assert!(
+            !lib_rs.contains(forbidden_macro),
+            "lib.rs (including unit tests) must not call {forbidden_macro}"
+        );
 
         let build_rs = include_str!("../build.rs");
         assert!(build_rs.contains("tauri_build::CodegenContext::new()"));
@@ -1482,8 +1560,32 @@ jobs:
             "../dist"
         );
         assert_eq!(normalize_frontend_watch_root_path("dist").unwrap(), "dist");
+        assert_eq!(
+            normalize_frontend_watch_root_path(r"C:\proj\src-tauri\..\dist\").unwrap(),
+            "C:/proj/dist"
+        );
+        assert_eq!(
+            normalize_frontend_watch_root_path(r"C:\..\").unwrap(),
+            "C:/"
+        );
+        assert_eq!(
+            normalize_frontend_watch_root_path(r"\\?\D:\git\shoko\dist\").unwrap(),
+            "D:/git/shoko/dist"
+        );
+        assert_eq!(
+            normalize_frontend_watch_root_path(r"\\?\UNC\server\share\app\..\dist\").unwrap(),
+            "//server/share/dist"
+        );
+        assert_eq!(
+            normalize_frontend_watch_root_path("/opt/shoko/src-tauri/../dist/").unwrap(),
+            "/opt/shoko/dist"
+        );
+        assert_eq!(normalize_frontend_watch_root_path("///").unwrap(), "/");
         assert!(normalize_frontend_watch_root_path("").is_err());
         assert!(normalize_frontend_watch_root_path("../dist\nfoo").is_err());
+        assert!(normalize_frontend_watch_root_path("C:").is_err());
+        assert!(normalize_frontend_watch_root_path("C:dist").is_err());
+        assert!(normalize_frontend_watch_root_path(r"\\server").is_err());
 
         // 2. tauri.conf.json + TAURI_CONFIG (RFC 7396) オーバーライド解決
         let base_conf =
@@ -1507,6 +1609,30 @@ jobs:
             )
             .unwrap()
             .is_empty()
+        );
+        assert!(
+            extract_frontend_dist_entries_from_config(
+                base_conf,
+                Some(r#"{"build": {"frontendDist": "about:blank"}}"#),
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            extract_frontend_dist_entries_from_config(
+                base_conf,
+                Some(r#"{"build": {"frontendDist": "data:text/html,<h1>shoko</h1>"}}"#),
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(
+            extract_frontend_dist_entries_from_config(
+                base_conf,
+                Some(r#"{"build": {"frontendDist": "C:/shoko/dist"}}"#),
+            )
+            .unwrap(),
+            vec!["C:/shoko/dist"]
         );
         assert!(
             extract_frontend_dist_entries_from_config(
@@ -1678,14 +1804,18 @@ jobs:
                     } else {
                         manifest_dir.join(file)
                     };
-                    let prefix = full_path
-                        .parent()
-                        .expect("frontendDist file entry should have parent directory");
-                    let rel = full_path
-                        .strip_prefix(prefix)
-                        .expect("frontendDist file should reside under its parent");
-                    let key: String = AssetKey::from(rel).into();
-                    disk_assets.insert(key, full_path);
+                    if full_path.is_dir() {
+                        collect_disk_assets(&full_path, &full_path, &mut disk_assets);
+                    } else {
+                        let prefix = full_path
+                            .parent()
+                            .expect("frontendDist file entry should have parent directory");
+                        let rel = full_path
+                            .strip_prefix(prefix)
+                            .expect("frontendDist file should reside under its parent");
+                        let key: String = AssetKey::from(rel).into();
+                        disk_assets.insert(key, full_path);
+                    }
                 }
             }
             Some(FrontendDist::Url(_)) | None => {}

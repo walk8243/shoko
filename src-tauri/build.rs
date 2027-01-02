@@ -119,65 +119,146 @@ fn apply_json_merge_patch(target: &mut serde_json::Value, patch: &serde_json::Va
 }
 
 fn is_external_url(raw: &str) -> bool {
-    let Some((scheme, _rest)) = raw.split_once("://") else {
+    let Some((scheme, _rest)) = raw.split_once(':') else {
         return false;
     };
     let mut chars = scheme.chars();
     let Some(first) = chars.next() else {
         return false;
     };
+    // Require scheme length >= 2 so single-letter Windows drive prefixes (e.g. C:\dist)
+    // are never misclassified as external URLs, while RFC 3986 URLs accepted by Tauri's
+    // FrontendDist::Url (http://, https://, tauri://, data:, about:, etc.) are skipped.
     scheme.len() >= 2
         && first.is_ascii_alphabetic()
         && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
 }
 
-fn normalize_watch_root_path(raw: &str) -> String {
-    assert!(
-        !raw.is_empty(),
-        "frontendDist path entry in Tauri configuration must not be empty"
-    );
-    assert!(
-        !raw.contains(['\n', '\r']),
-        "frontendDist path entry must not contain newline characters: {raw:?}"
-    );
+fn try_normalize_watch_root_path(raw: &str) -> Result<String, String> {
+    if raw.is_empty() {
+        return Err("frontendDist path entry in Tauri configuration must not be empty".to_string());
+    }
+    if raw.contains(['\n', '\r']) {
+        return Err(format!(
+            "frontendDist path entry must not contain newline characters: {raw:?}"
+        ));
+    }
 
-    let bytes = raw.as_bytes();
-    let has_windows_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    let is_abs = raw.starts_with('/') || raw.starts_with('\\') || has_windows_drive;
-
-    if is_abs {
-        let slash = raw.replace('\\', "/");
-        let trimmed = slash.trim_end_matches('/');
-        if trimmed.is_empty() {
-            "/".to_string()
-        } else if has_windows_drive && trimmed.len() == 2 {
-            format!("{trimmed}/")
+    let stripped_verbatim;
+    let effective = if let Some(rest) = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))
+    {
+        if rest.len() >= 4
+            && rest[..3].eq_ignore_ascii_case("UNC")
+            && matches!(rest.as_bytes()[3], b'\\' | b'/')
+        {
+            stripped_verbatim = format!("//{}", &rest[4..]);
+            stripped_verbatim.as_str()
         } else {
-            trimmed.to_string()
+            rest
         }
     } else {
+        raw
+    };
+
+    let bytes = effective.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        if bytes.len() == 2 || !matches!(bytes[2], b'/' | b'\\') {
+            return Err(format!(
+                "Windows drive-relative frontendDist path is not supported: {raw}"
+            ));
+        }
+        let drive = &effective[..2];
         let mut segments: Vec<&str> = Vec::new();
-        for seg in raw.split(['/', '\\']) {
+        for seg in effective[3..].split(['/', '\\']) {
             match seg {
                 "" | "." => {}
                 ".." => {
-                    if let Some(last) = segments.last().copied()
-                        && last != ".."
-                    {
-                        segments.pop();
-                    } else {
-                        segments.push("..");
-                    }
+                    segments.pop();
                 }
                 normal => segments.push(normal),
             }
         }
-        if segments.is_empty() {
-            ".".to_string()
+        return if segments.is_empty() {
+            Ok(format!("{drive}/"))
         } else {
-            segments.join("/")
+            Ok(format!("{drive}/{}", segments.join("/")))
+        };
+    }
+
+    let slash = effective.replace('\\', "/");
+    if let Some(after_unc) = slash.strip_prefix("//")
+        && !after_unc.starts_with('/')
+    {
+        let mut iter = after_unc.split('/');
+        let server = iter.next().unwrap_or("");
+        let share = iter.next().unwrap_or("");
+        if server.is_empty() || share.is_empty() {
+            return Err(format!(
+                "incomplete UNC path in frontendDist configuration: {raw}"
+            ));
+        }
+        let mut segments: Vec<&str> = Vec::new();
+        for seg in iter {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    segments.pop();
+                }
+                normal => segments.push(normal),
+            }
+        }
+        return if segments.is_empty() {
+            Ok(format!("//{server}/{share}"))
+        } else {
+            Ok(format!("//{server}/{share}/{}", segments.join("/")))
+        };
+    }
+
+    if let Some(after_root) = slash.strip_prefix('/') {
+        let mut segments: Vec<&str> = Vec::new();
+        for seg in after_root.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    segments.pop();
+                }
+                normal => segments.push(normal),
+            }
+        }
+        return if segments.is_empty() {
+            Ok("/".to_string())
+        } else {
+            Ok(format!("/{}", segments.join("/")))
+        };
+    }
+
+    let mut segments: Vec<&str> = Vec::new();
+    for seg in slash.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if let Some(last) = segments.last().copied()
+                    && last != ".."
+                {
+                    segments.pop();
+                } else {
+                    segments.push("..");
+                }
+            }
+            normal => segments.push(normal),
         }
     }
+    if segments.is_empty() {
+        Ok(".".to_string())
+    } else {
+        Ok(segments.join("/"))
+    }
+}
+
+fn normalize_watch_root_path(raw: &str) -> String {
+    try_normalize_watch_root_path(raw).unwrap_or_else(|err| panic!("{err}"))
 }
 
 fn join_watch_root_and_inner(root_prefix: &str, root_dir: &Path, entry_path: &Path) -> String {
@@ -276,11 +357,11 @@ fn collect_watched_frontend_dist_paths(manifest_dir: &Path) -> Vec<String> {
 
     for raw_entry in &configured_entries {
         let root_prefix = normalize_watch_root_path(raw_entry);
-        let entry_path = Path::new(raw_entry);
-        let fs_root = if entry_path.is_absolute() {
-            entry_path.to_path_buf()
+        let normalized_path = Path::new(&root_prefix);
+        let fs_root = if normalized_path.is_absolute() {
+            normalized_path.to_path_buf()
         } else {
-            manifest_dir.join(entry_path)
+            manifest_dir.join(normalized_path)
         };
 
         // Always watch the configured root path itself so transitions from a not-yet-created
