@@ -14,6 +14,7 @@ interface PackageManifest {
   readonly author?: string;
   readonly license?: string;
   readonly homepage?: string;
+  readonly scripts?: Readonly<Record<string, string>>;
   readonly engines?: {
     readonly node?: string;
     readonly npm?: string;
@@ -1170,6 +1171,35 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
       expect(line).not.toContain('`.msi`');
       expect(line).not.toContain('_en-US.msi');
     }
+  });
+
+  it('version:bump スクリプト定義・型宣言・README.md の開発コマンドとリリース手順が整合している', () => {
+    const packageJson = JSON.parse(readUtf8('package.json')) as PackageManifest;
+    expect(packageJson.scripts?.['version:bump']).toBe(
+      'node scripts/bump-version.mjs',
+    );
+
+    for (const relPath of [
+      'scripts/bump-version.mjs',
+      'scripts/bump-version.d.mts',
+    ]) {
+      const stat = fs.statSync(path.join(ROOT_DIR, relPath));
+      expect(stat.isFile(), relPath).toBe(true);
+      expect(stat.size, relPath).toBeGreaterThan(0);
+    }
+
+    const readme = readUtf8('README.md');
+    const devCommandsSection = readme
+      .split('## 開発コマンド')[1]
+      ?.split('## CI')[0];
+    expect(devCommandsSection).toBeDefined();
+    expect(devCommandsSection).toContain('npm run version:bump');
+
+    const releaseStepsSection = readme
+      .split('### バージョンリリース手順')[1]
+      ?.split('## 使用方法')[0];
+    expect(releaseStepsSection).toBeDefined();
+    expect(releaseStepsSection).toContain('npm run version:bump');
   });
 });
 

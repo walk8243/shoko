@@ -6,6 +6,7 @@ const NODE_TEST_INCLUDE = [
   'src/shogi/**/*.{test,spec}.ts',
   'src/projectMetadata.test.ts',
   'src/styles/styles.test.ts',
+  'src/versionBump.test.ts',
 ];
 
 export default defineConfig({
