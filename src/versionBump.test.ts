@@ -348,6 +348,44 @@ describe('bumpWorkspaceVersion による 5 マニフェスト一括更新', () =
       expect(snapshotFiles(dir)).toEqual(before);
     });
   });
+
+  it('書き込み途中で対象ファイルが部分破損した直後に I/O エラーが発生した場合も当該ファイルを含めロールバックする', () => {
+    const fixture = buildFixtureFiles();
+    withTempWorkspace(fixture, (dir) => {
+      const before = snapshotFiles(dir);
+      let callCount = 0;
+
+      expect(() =>
+        bumpWorkspaceVersion({
+          rootDir: dir,
+          target: '2.0.0',
+          writeFileImpl: (filePath, data, encoding) => {
+            callCount++;
+            if (callCount === 3) {
+              // O_TRUNC 後に途中まで書き込まれて ENOSPC 等で失敗したケースを再現
+              fs.writeFileSync(filePath, '{"corrupted":', encoding);
+              throw new Error('simulated mid-write truncation');
+            }
+            fs.writeFileSync(filePath, data, encoding);
+          },
+        }),
+      ).toThrow(/simulated mid-write truncation.*rolled back/);
+
+      expect(snapshotFiles(dir)).toEqual(before);
+    });
+  });
+
+  it('実リポジトリの 5 マニフェストに対して --dry-run が無変更で正常完了する', () => {
+    const before = snapshotFiles(ROOT_DIR);
+    const res = bumpWorkspaceVersion({
+      rootDir: ROOT_DIR,
+      target: 'patch',
+      dryRun: true,
+    });
+    expect(res.dryRun).toBe(true);
+    expect(res.changedFiles).toEqual(MANIFEST_PATHS);
+    expect(snapshotFiles(ROOT_DIR)).toEqual(before);
+  });
 });
 
 describe('フォーマット保持ピンポイント置換と構造異常検知', () => {
@@ -420,6 +458,20 @@ describe('フォーマット保持ピンポイント置換と構造異常検知'
         '1.0.1',
       ),
     ).toThrow(/packages\[""\]/);
+    expect(() =>
+      updateJsonManifestVersion(
+        '{"name":"other","name":"shoko","version":"1.0.0"}',
+        pkgSpec,
+        '1.0.1',
+      ),
+    ).toThrow(/Expected exactly 1 "name"/);
+    expect(() =>
+      updateJsonManifestVersion(
+        '{"name":"shoko","version":"1.0.0","packages":{"":{"name":"other","name":"shoko","version":"1.0.0"}}}',
+        lockSpec,
+        '1.0.1',
+      ),
+    ).toThrow(/Expected exactly 1 "packages\[""\]\.name"/);
   });
 
   it('Cargo.toml のコメント・複数行文字列・他セクション・CRLF を保持し異常系を拒否する', () => {
@@ -473,6 +525,59 @@ describe('フォーマット保持ピンポイント置換と構造異常検知'
         '1.0.1',
       ),
     ).toThrow(/Unsupported or non-string "version"/);
+    expect(() =>
+      updateCargoTomlVersion(
+        '[package]\nname = "shoko"\nversion . workspace = true\n',
+        '1.0.1',
+      ),
+    ).toThrow(/Unsupported or non-string "version"/);
+  });
+
+  it('TOML の 4〜5 連クォート終端・クォート付きヘッダー・複数行インラインテーブル・未閉鎖構文を正しく処理する', () => {
+    const trickyCargoToml = [
+      '[package]',
+      'name = "shoko"',
+      'description = """',
+      'ending with embedded quote "ok"""" # trailing comment with """ and [package]',
+      "notes = '''literal ending with ''quotes''''' # trailing '''",
+      'metadata = {',
+      '  version = "9.9.9"',
+      '}',
+      'version = "1.0.0"',
+      '',
+      '[package.metadata."c#"]',
+      'version = "8.8.8"',
+      '',
+      '[target.\'cfg(foo = "[bar]")\'.dependencies]',
+      'dep = { version = "7.7.7" }',
+      '',
+    ].join('\n');
+
+    const res = updateCargoTomlVersion(trickyCargoToml, '1.8.0');
+    expect(res.changed).toBe(true);
+    expect(res.updatedText).toContain('version = "1.8.0"');
+    expect(res.updatedText).toContain('  version = "9.9.9"');
+    expect(res.updatedText).toContain('version = "8.8.8"');
+    expect(res.updatedText).toContain('dep = { version = "7.7.7" }');
+
+    expect(() =>
+      updateCargoTomlVersion(
+        '[package]\nname = "shoko"\nversion = "1.0.0"\n["package"]\n',
+        '1.0.1',
+      ),
+    ).toThrow(/Expected exactly 1 \[package\]/);
+    expect(() =>
+      updateCargoTomlVersion(
+        '[package]\nname = "shoko"\nversion = "1.0.0"\ndescription = """\nunterminated\n',
+        '1.0.1',
+      ),
+    ).toThrow(/Unterminated multiline string/);
+    expect(() =>
+      updateCargoTomlVersion(
+        '[package]\nname = "shoko"\nversion = "1.0.0"\n[broken\n',
+        '1.0.1',
+      ),
+    ).toThrow(/Invalid TOML table header/);
   });
 
   it('Cargo.lock で version が name より先に出現しても更新でき、欠落・重複を拒否する', () => {

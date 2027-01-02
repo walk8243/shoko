@@ -406,6 +406,17 @@ function applySpanReplacements(rawText, replacements) {
   return output;
 }
 
+function formatJsonPath(pathSegments) {
+  return pathSegments
+    .map((seg, index) => {
+      if (seg === '') {
+        return '[""]';
+      }
+      return index === 0 ? String(seg) : `.${String(seg)}`;
+    })
+    .join('');
+}
+
 export function updateJsonManifestVersion(rawText, spec, targetVersion) {
   const filePath = spec.relativePath;
   let parsed;
@@ -435,6 +446,7 @@ export function updateJsonManifestVersion(rawText, spec, targetVersion) {
     );
   }
 
+  const requiredIdentityPaths = [[spec.nameField]];
   const targetPaths = [['version']];
   const previousEntries = [
     {
@@ -465,6 +477,11 @@ export function updateJsonManifestVersion(rawText, spec, targetVersion) {
         `${filePath} must define a non-empty string packages[""].version field.`,
       );
     }
+    requiredIdentityPaths.push(
+      ['packages'],
+      ['packages', ''],
+      ['packages', '', 'name'],
+    );
     targetPaths.push(['packages', '', 'version']);
     previousEntries.push({
       location: `${filePath} (packages[""])`,
@@ -472,11 +489,25 @@ export function updateJsonManifestVersion(rawText, spec, targetVersion) {
     });
   }
 
-  const matchedByPath = scanJsonValueSpans(rawText, filePath, targetPaths);
+  const matchedByPath = scanJsonValueSpans(rawText, filePath, [
+    ...requiredIdentityPaths,
+    ...targetPaths,
+  ]);
+
+  for (const identityPath of requiredIdentityPaths) {
+    const pathLabel = formatJsonPath(identityPath);
+    const spans = matchedByPath.get(identityPath.join('\0')) ?? [];
+    if (spans.length !== 1) {
+      throw new Error(
+        `Expected exactly 1 "${pathLabel}" field in ${filePath}, found ${spans.length}.`,
+      );
+    }
+  }
+
   const replacements = [];
 
   for (const targetPath of targetPaths) {
-    const pathLabel = targetPath.join('.');
+    const pathLabel = formatJsonPath(targetPath);
     const spans = matchedByPath.get(targetPath.join('\0')) ?? [];
     if (spans.length !== 1) {
       throw new Error(
@@ -567,102 +598,263 @@ function splitLinesWithOffsets(rawText) {
 }
 
 /**
- * Track TOML multiline string delimiters (""" and ''') so embedded lines
- * are never misinterpreted as section headers or key assignments.
+ * Track TOML multiline strings (""" / ''' including 4-5 closing quote runs) and
+ * multiline array/inline-table nesting so embedded lines are never misinterpreted
+ * as top-level section headers or [package] key assignments.
  */
-function createMultilineStringTracker() {
-  let state = null; // null | '"""' | "'''"
+function createTomlStructureTracker(filePath) {
+  let multilineDelimiter = null; // null | '"""' | "'''"
+  let bracketDepth = 0;
+  let braceDepth = 0;
 
-  return (lineContent) => {
-    const startedInside = state !== null;
-    let i = 0;
-    while (i < lineContent.length) {
-      const ch = lineContent[i];
-      if (state === null) {
-        if (ch === '#') {
-          break;
-        }
-        if (lineContent.startsWith('"""', i)) {
-          state = '"""';
-          i += 3;
-          continue;
-        }
-        if (lineContent.startsWith("'''", i)) {
-          state = "'''";
-          i += 3;
-          continue;
-        }
-        if (ch === '"') {
-          i++;
-          while (i < lineContent.length) {
-            if (lineContent[i] === '\\') {
-              i += 2;
-              continue;
-            }
-            if (lineContent[i] === '"') {
+  return {
+    isTopLevel() {
+      return (
+        multilineDelimiter === null && bracketDepth === 0 && braceDepth === 0
+      );
+    },
+    scanLine(lineContent, lineNumber) {
+      const skipTopLevel =
+        multilineDelimiter !== null || bracketDepth > 0 || braceDepth > 0;
+      let i = 0;
+      while (i < lineContent.length) {
+        const ch = lineContent[i];
+        if (multilineDelimiter === null) {
+          if (ch === '#') {
+            break;
+          }
+          if (lineContent.startsWith('"""', i)) {
+            multilineDelimiter = '"""';
+            i += 3;
+            continue;
+          }
+          if (lineContent.startsWith("'''", i)) {
+            multilineDelimiter = "'''";
+            i += 3;
+            continue;
+          }
+          if (ch === '"') {
+            i++;
+            let closed = false;
+            while (i < lineContent.length) {
+              if (lineContent[i] === '\\') {
+                i += 2;
+                continue;
+              }
+              if (lineContent[i] === '"') {
+                i++;
+                closed = true;
+                break;
+              }
               i++;
-              break;
+            }
+            if (!closed) {
+              throw new Error(
+                `Unterminated string literal in ${filePath} (line ${lineNumber}).`,
+              );
+            }
+            continue;
+          }
+          if (ch === "'") {
+            i++;
+            while (i < lineContent.length && lineContent[i] !== "'") {
+              i++;
+            }
+            if (i >= lineContent.length) {
+              throw new Error(
+                `Unterminated literal string in ${filePath} (line ${lineNumber}).`,
+              );
             }
             i++;
+            continue;
           }
-          continue;
-        }
-        if (ch === "'") {
-          i++;
-          while (i < lineContent.length && lineContent[i] !== "'") {
+          if (ch === '[') {
+            bracketDepth++;
             i++;
+            continue;
+          }
+          if (ch === ']') {
+            bracketDepth--;
+            if (bracketDepth < 0) {
+              throw new Error(
+                `Unmatched closing "]" in ${filePath} (line ${lineNumber}).`,
+              );
+            }
+            i++;
+            continue;
+          }
+          if (ch === '{') {
+            braceDepth++;
+            i++;
+            continue;
+          }
+          if (ch === '}') {
+            braceDepth--;
+            if (braceDepth < 0) {
+              throw new Error(
+                `Unmatched closing "}" in ${filePath} (line ${lineNumber}).`,
+              );
+            }
+            i++;
+            continue;
           }
           i++;
-          continue;
+        } else if (multilineDelimiter === '"""') {
+          if (ch === '\\') {
+            i += 2;
+            continue;
+          }
+          if (lineContent.startsWith('"""', i)) {
+            i += 3;
+            let extraQuotes = 0;
+            while (extraQuotes < 2 && lineContent[i] === '"') {
+              i++;
+              extraQuotes++;
+            }
+            multilineDelimiter = null;
+            continue;
+          }
+          i++;
+        } else {
+          if (lineContent.startsWith("'''", i)) {
+            i += 3;
+            let extraQuotes = 0;
+            while (extraQuotes < 2 && lineContent[i] === "'") {
+              i++;
+              extraQuotes++;
+            }
+            multilineDelimiter = null;
+            continue;
+          }
+          i++;
         }
-        i++;
-      } else if (state === '"""') {
-        if (ch === '\\') {
-          i += 2;
-          continue;
-        }
-        if (lineContent.startsWith('"""', i)) {
-          state = null;
-          i += 3;
-          continue;
-        }
-        i++;
-      } else {
-        if (lineContent.startsWith("'''", i)) {
-          state = null;
-          i += 3;
-          continue;
-        }
-        i++;
       }
-    }
-    return startedInside;
+      return skipTopLevel;
+    },
+    assertComplete() {
+      if (multilineDelimiter !== null) {
+        throw new Error(
+          `Unterminated multiline string (${multilineDelimiter}) in ${filePath}.`,
+        );
+      }
+      if (bracketDepth !== 0 || braceDepth !== 0) {
+        throw new Error(`Unterminated array or inline table in ${filePath}.`);
+      }
+    },
   };
 }
 
-function parseTomlHeader(lineContent) {
+function parseTomlHeader(lineContent, filePath, lineNumber) {
   const trimmed = lineContent.trim();
-  const arrayMatch = /^\[\[([^[\]#]+)\]\]\s*(?:#.*)?$/.exec(trimmed);
-  if (arrayMatch?.[1] !== undefined) {
-    return {
-      isArray: true,
-      name: arrayMatch[1].trim(),
-    };
+  if (!trimmed.startsWith('[')) {
+    return null;
   }
-  const tableMatch = /^\[([^[\]#]+)\]\s*(?:#.*)?$/.exec(trimmed);
-  if (tableMatch?.[1] !== undefined) {
-    return {
-      isArray: false,
-      name: tableMatch[1].trim(),
-    };
+
+  const failHeader = () => {
+    throw new Error(
+      `Invalid TOML table header in ${filePath} (line ${lineNumber}): ${trimmed}`,
+    );
+  };
+
+  const isArray = trimmed.startsWith('[[');
+  let pos = isArray ? 2 : 1;
+  const len = trimmed.length;
+  const segments = [];
+
+  const skipSpaces = () => {
+    while (pos < len && (trimmed[pos] === ' ' || trimmed[pos] === '\t')) {
+      pos++;
+    }
+  };
+
+  while (true) {
+    skipSpaces();
+    const ch = trimmed[pos];
+    if (ch === undefined) {
+      failHeader();
+    }
+    if (ch === '"') {
+      const start = pos;
+      pos++;
+      let closed = false;
+      while (pos < len) {
+        if (trimmed[pos] === '\\') {
+          pos += 2;
+          continue;
+        }
+        if (trimmed[pos] === '"') {
+          pos++;
+          closed = true;
+          break;
+        }
+        pos++;
+      }
+      if (!closed) {
+        failHeader();
+      }
+      const rawToken = trimmed.slice(start, pos);
+      let decoded;
+      try {
+        decoded = JSON.parse(rawToken);
+      } catch {
+        decoded = rawToken.slice(1, -1);
+      }
+      segments.push(decoded);
+    } else if (ch === "'") {
+      pos++;
+      const start = pos;
+      while (pos < len && trimmed[pos] !== "'") {
+        pos++;
+      }
+      if (pos >= len) {
+        failHeader();
+      }
+      segments.push(trimmed.slice(start, pos));
+      pos++;
+    } else {
+      const bareMatch = /^[A-Za-z0-9_-]+/.exec(trimmed.slice(pos));
+      if (!bareMatch?.[0]) {
+        failHeader();
+      }
+      segments.push(bareMatch[0]);
+      pos += bareMatch[0].length;
+    }
+
+    skipSpaces();
+    if (trimmed[pos] === '.') {
+      pos++;
+      continue;
+    }
+    break;
   }
-  return null;
+
+  if (isArray) {
+    if (!trimmed.startsWith(']]', pos)) {
+      failHeader();
+    }
+    pos += 2;
+  } else {
+    if (trimmed[pos] !== ']' || trimmed[pos + 1] === ']') {
+      failHeader();
+    }
+    pos += 1;
+  }
+
+  skipSpaces();
+  if (pos < len && trimmed[pos] !== '#') {
+    failHeader();
+  }
+
+  return {
+    isArray,
+    segments,
+  };
 }
 
 function parseTomlKeyAssignment(line, filePath, targetKey) {
   const escapedKey = escapeRegExp(targetKey);
   const anyAssignmentPattern = new RegExp(
-    `^\\s*(?:${escapedKey}|"${escapedKey}"|'${escapedKey}')(?:\\.[A-Za-z0-9_-]+)*\\s*=`,
+    `^\\s*(?:${escapedKey}|"${escapedKey}"|'${escapedKey}')(?:\\s*\\.\\s*(?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*'))*\\s*=`,
   );
   if (!anyAssignmentPattern.test(line.content)) {
     return null;
@@ -733,29 +925,36 @@ function verifyOnlyTargetLineChanged(
 
 function inspectCargoToml(rawText, filePath, expectedName) {
   const lines = splitLinesWithOffsets(rawText);
-  const isInsideMultiline = createMultilineStringTracker();
+  const tracker = createTomlStructureTracker(filePath);
   let packageSectionCount = 0;
   let inPackageSection = false;
   const nameAssignments = [];
   const versionAssignments = [];
 
   for (const line of lines) {
-    const startedInside = isInsideMultiline(line.content);
-    if (startedInside) {
-      continue;
-    }
     const trimmed = line.content.trim();
-    if (trimmed.length === 0 || trimmed.startsWith('#')) {
-      continue;
-    }
-    const header = parseTomlHeader(line.content);
-    if (header !== null) {
-      if (!header.isArray && header.name === 'package') {
+    if (tracker.isTopLevel() && trimmed.startsWith('[')) {
+      const header = parseTomlHeader(line.content, filePath, line.lineNumber);
+      tracker.scanLine(line.content, line.lineNumber);
+      if (
+        header !== null &&
+        !header.isArray &&
+        header.segments.length === 1 &&
+        header.segments[0] === 'package'
+      ) {
         packageSectionCount++;
         inPackageSection = true;
       } else {
         inPackageSection = false;
       }
+      continue;
+    }
+
+    const skipTopLevel = tracker.scanLine(line.content, line.lineNumber);
+    if (skipTopLevel) {
+      continue;
+    }
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
     if (!inPackageSection) {
@@ -771,6 +970,7 @@ function inspectCargoToml(rawText, filePath, expectedName) {
       versionAssignments.push(versionMatch);
     }
   }
+  tracker.assertComplete();
 
   if (packageSectionCount !== 1) {
     throw new Error(
@@ -864,7 +1064,7 @@ export function updateCargoTomlVersion(
 
 function inspectCargoLock(rawText, filePath, expectedName) {
   const lines = splitLinesWithOffsets(rawText);
-  const isInsideMultiline = createMultilineStringTracker();
+  const tracker = createTomlStructureTracker(filePath);
   const blocks = [];
   let currentBlock = null;
 
@@ -876,23 +1076,29 @@ function inspectCargoLock(rawText, filePath, expectedName) {
   };
 
   for (const line of lines) {
-    const startedInside = isInsideMultiline(line.content);
-    if (startedInside) {
-      continue;
-    }
     const trimmed = line.content.trim();
-    if (trimmed.length === 0 || trimmed.startsWith('#')) {
-      continue;
-    }
-    const header = parseTomlHeader(line.content);
-    if (header !== null) {
+    if (tracker.isTopLevel() && trimmed.startsWith('[')) {
+      const header = parseTomlHeader(line.content, filePath, line.lineNumber);
+      tracker.scanLine(line.content, line.lineNumber);
       flushBlock();
-      if (header.isArray && header.name === 'package') {
+      if (
+        header?.isArray &&
+        header.segments.length === 1 &&
+        header.segments[0] === 'package'
+      ) {
         currentBlock = {
           nameAssignments: [],
           versionAssignments: [],
         };
       }
+      continue;
+    }
+
+    const skipTopLevel = tracker.scanLine(line.content, line.lineNumber);
+    if (skipTopLevel) {
+      continue;
+    }
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
     if (currentBlock === null) {
@@ -908,6 +1114,7 @@ function inspectCargoLock(rawText, filePath, expectedName) {
       currentBlock.versionAssignments.push(versionMatch);
     }
   }
+  tracker.assertComplete();
   flushBlock();
 
   const matchingBlocks = [];
@@ -1130,15 +1337,37 @@ export function bumpWorkspaceVersion(options) {
 
   if (!dryRun && changedUpdates.length > 0) {
     const written = [];
+    let inFlightUpdate = null;
     try {
       for (const update of changedUpdates) {
+        inFlightUpdate = update;
         writeFileImpl(update.fullPath, update.updatedText, 'utf8');
         written.push(update);
+        inFlightUpdate = null;
       }
     } catch (writeError) {
+      const toRollback = [...written];
+      if (inFlightUpdate !== null) {
+        let needsInFlightRollback = true;
+        try {
+          if (
+            fs.existsSync(inFlightUpdate.fullPath) &&
+            fs.readFileSync(inFlightUpdate.fullPath, 'utf8') ===
+              inFlightUpdate.originalText
+          ) {
+            needsInFlightRollback = false;
+          }
+        } catch {
+          needsInFlightRollback = true;
+        }
+        if (needsInFlightRollback) {
+          toRollback.push(inFlightUpdate);
+        }
+      }
+
       const rollbackErrors = [];
-      for (let i = written.length - 1; i >= 0; i--) {
-        const entry = written[i];
+      for (let i = toRollback.length - 1; i >= 0; i--) {
+        const entry = toRollback[i];
         if (!entry) {
           continue;
         }
