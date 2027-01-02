@@ -26,6 +26,14 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "walk8243",
+    "homepage": "https://github.com/walk8243/shoko",
+    "copyright": "Copyright (c) 2025 walk8243",
+    "category": "BoardGame",
+    "shortDescription": "シンプルで使いやすいオフラインデスクトップ将棋アプリケーション",
+    "longDescription": "将皇（しょうこう）は、シンプルで使いやすいデスクトップ将棋アプリケーションです。オフラインで動作する軽量な将棋アプリとして、初心者から上級者まで幅広いユーザーに対応します。",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -33,6 +41,17 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "wix": {
+        "language": "ja-JP",
+        "upgradeCode": "2304231c-c1bb-57cb-aaf6-e4752e79090f"
+      },
+      "nsis": {
+        "languages": [
+          "Japanese"
+        ]
+      }
+    },
     "android": {
       "debugApplicationIdSuffix": ".debug"
     }

@@ -148,7 +148,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## CD（マルチ OS ビルド＆リリース自動化）
 `v*` バージョンタグの push または手動トリガー（`workflow_dispatch`）により、GitHub Actions（`.github/workflows/release.yml`）が以下の 4 ターゲット向けデスクトップアプリパッケージを並列ビルドします（現時点ではコード署名・公証および自動アップデータは未導入）。
 
-- **Windows (x64)**: `.msi` / NSIS `-setup.exe`（`windows-latest` / `x86_64-pc-windows-msvc`）
+- **Windows (x64)**: `_ja-JP.msi` / NSIS `-setup.exe`（日本語インストーラー、`windows-latest` / `x86_64-pc-windows-msvc`）
 - **macOS (Apple Silicon)**: `_aarch64.dmg` / `.app.tar.gz`（`macos-latest` / `aarch64-apple-darwin`）
 - **macOS (Intel)**: `_x64.dmg` / `.app.tar.gz`（`macos-latest` / `x86_64-apple-darwin`）
 - **Linux (x64)**: `.deb` / `.rpm` / `.AppImage`（`ubuntu-24.04` / `x86_64-unknown-linux-gnu`）
