@@ -13,7 +13,7 @@ fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Result<tau
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .setup(setup_app)
-        .build(tauri::generate_context!())
+        .build(tauri::tauri_build_context!())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn tauri_context_matches_expected_app_metadata_and_window_config() {
-        let context: tauri::Context<tauri::test::MockRuntime> = tauri::generate_context!();
+        let context: tauri::Context<tauri::test::MockRuntime> = tauri::tauri_build_context!();
         let config = context.config();
 
         assert_eq!(config.identifier, "xyz.walk8243.shoko");
@@ -503,7 +503,7 @@ mod tests {
                 .and_then(serde_json::Value::as_str),
             Some(expected_version)
         );
-        let context: tauri::Context<tauri::test::MockRuntime> = tauri::generate_context!();
+        let context: tauri::Context<tauri::test::MockRuntime> = tauri::tauri_build_context!();
         assert_eq!(context.config().version.as_deref(), Some(expected_version));
 
         let package_json: serde_json::Value =
@@ -1099,6 +1099,627 @@ jobs:
                 // Windows で開発者モード無効・非管理者権限（ERROR_PRIVILEGE_NOT_HELD）の環境ではスキップ
             }
             Err(err) => panic!("unexpected symlink creation error: {err}"),
+        }
+    }
+
+    fn apply_json_merge_patch_for_test(target: &mut serde_json::Value, patch: &serde_json::Value) {
+        if let serde_json::Value::Object(patch_map) = patch {
+            if !target.is_object() {
+                *target = serde_json::Value::Object(serde_json::Map::new());
+            }
+            let target_map = target.as_object_mut().expect("target ensured as object");
+            for (key, value) in patch_map {
+                if value.is_null() {
+                    target_map.remove(key);
+                } else {
+                    let entry = target_map
+                        .entry(key.clone())
+                        .or_insert(serde_json::Value::Null);
+                    apply_json_merge_patch_for_test(entry, value);
+                }
+            }
+        } else {
+            *target = patch.clone();
+        }
+    }
+
+    fn is_external_frontend_url(raw: &str) -> bool {
+        let Some((scheme, _rest)) = raw.split_once("://") else {
+            return false;
+        };
+        let mut chars = scheme.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        scheme.len() >= 2
+            && first.is_ascii_alphabetic()
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+    }
+
+    fn normalize_frontend_watch_root_path(raw: &str) -> Result<String, String> {
+        if raw.is_empty() {
+            return Err("frontendDist path entry must not be empty".to_string());
+        }
+        if raw.contains(['\n', '\r']) {
+            return Err(format!(
+                "frontendDist path entry must not contain newline characters: {raw:?}"
+            ));
+        }
+
+        let bytes = raw.as_bytes();
+        let has_windows_drive =
+            bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+        let is_abs = raw.starts_with('/') || raw.starts_with('\\') || has_windows_drive;
+
+        if is_abs {
+            let slash = raw.replace('\\', "/");
+            let trimmed = slash.trim_end_matches('/');
+            if trimmed.is_empty() {
+                Ok("/".to_string())
+            } else if has_windows_drive && trimmed.len() == 2 {
+                Ok(format!("{trimmed}/"))
+            } else {
+                Ok(trimmed.to_string())
+            }
+        } else {
+            let mut segments: Vec<&str> = Vec::new();
+            for seg in raw.split(['/', '\\']) {
+                match seg {
+                    "" | "." => {}
+                    ".." => {
+                        if let Some(last) = segments.last().copied()
+                            && last != ".."
+                        {
+                            segments.pop();
+                        } else {
+                            segments.push("..");
+                        }
+                    }
+                    normal => segments.push(normal),
+                }
+            }
+            if segments.is_empty() {
+                Ok(".".to_string())
+            } else {
+                Ok(segments.join("/"))
+            }
+        }
+    }
+
+    fn extract_frontend_dist_entries_from_config(
+        raw_config: &str,
+        override_raw: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let mut config: serde_json::Value = serde_json::from_str(raw_config)
+            .map_err(|err| format!("failed to parse tauri.conf.json: {err}"))?;
+
+        if let Some(override_str) = override_raw
+            && !override_str.trim().is_empty()
+        {
+            let patch: serde_json::Value = serde_json::from_str(override_str)
+                .map_err(|err| format!("failed to parse TAURI_CONFIG: {err}"))?;
+            apply_json_merge_patch_for_test(&mut config, &patch);
+        }
+
+        let Some(frontend_dist) = config.get("build").and_then(|b| b.get("frontendDist")) else {
+            return Ok(Vec::new());
+        };
+
+        match frontend_dist {
+            serde_json::Value::Null => Ok(Vec::new()),
+            serde_json::Value::String(s) => {
+                if is_external_frontend_url(s) {
+                    Ok(Vec::new())
+                } else {
+                    Ok(vec![s.clone()])
+                }
+            }
+            serde_json::Value::Array(items) => items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(ToOwned::to_owned)
+                        .ok_or_else(|| format!("build.frontendDist entry must be string: {item}"))
+                })
+                .collect(),
+            other => Err(format!("unsupported build.frontendDist value: {other}")),
+        }
+    }
+
+    fn collect_expected_frontend_dist_watch_paths(
+        manifest_dir: &std::path::Path,
+        entries: &[String],
+    ) -> Result<Vec<String>, String> {
+        use std::collections::BTreeSet;
+        use std::path::{Component, Path, PathBuf};
+
+        fn walk_dir(
+            dir: &Path,
+            active_dirs: &mut HashSet<PathBuf>,
+            dirs: &mut Vec<PathBuf>,
+            files: &mut Vec<PathBuf>,
+        ) -> Result<(), String> {
+            let canonical_dir = std::fs::canonicalize(dir)
+                .map_err(|err| format!("failed to canonicalize {}: {err}", dir.display()))?;
+            if !active_dirs.insert(canonical_dir.clone()) {
+                return Err(format!(
+                    "symlink cycle detected under frontendDist directory: {}",
+                    dir.display()
+                ));
+            }
+            dirs.push(dir.to_path_buf());
+            let entries = std::fs::read_dir(dir)
+                .map_err(|err| format!("failed to read {}: {err}", dir.display()))?;
+            for entry in entries {
+                let entry = entry.map_err(|err| {
+                    format!("failed to read entry under {}: {err}", dir.display())
+                })?;
+                let path = entry.path();
+                let metadata = std::fs::metadata(&path)
+                    .map_err(|err| format!("failed to stat {}: {err}", path.display()))?;
+                if metadata.is_dir() {
+                    walk_dir(&path, active_dirs, dirs, files)?;
+                } else if metadata.is_file() {
+                    files.push(path);
+                } else {
+                    return Err(format!(
+                        "unsupported non-regular entry under frontendDist directory: {}",
+                        path.display()
+                    ));
+                }
+            }
+            active_dirs.remove(&canonical_dir);
+            Ok(())
+        }
+
+        fn join_root(
+            root_prefix: &str,
+            root_dir: &Path,
+            entry_path: &Path,
+        ) -> Result<String, String> {
+            let relative = entry_path.strip_prefix(root_dir).map_err(|_| {
+                format!(
+                    "frontendDist entry must reside under {}: {}",
+                    root_dir.display(),
+                    entry_path.display()
+                )
+            })?;
+            let mut parts = Vec::new();
+            for component in relative.components() {
+                match component {
+                    Component::Normal(part) => {
+                        let part_str = part.to_str().ok_or_else(|| {
+                            format!(
+                                "frontendDist path must be valid UTF-8: {}",
+                                entry_path.display()
+                            )
+                        })?;
+                        if part_str.contains(['\n', '\r']) {
+                            return Err(format!(
+                                "frontendDist path must not contain newline characters: {}",
+                                entry_path.display()
+                            ));
+                        }
+                        parts.push(part_str);
+                    }
+                    Component::CurDir => {}
+                    other => {
+                        return Err(format!(
+                            "unexpected non-normal path component ({other:?}) in {}",
+                            entry_path.display()
+                        ));
+                    }
+                }
+            }
+            if parts.is_empty() {
+                Ok(root_prefix.to_string())
+            } else {
+                let inner = parts.join("/");
+                if root_prefix == "." {
+                    Ok(inner)
+                } else if root_prefix.ends_with('/') {
+                    Ok(format!("{root_prefix}{inner}"))
+                } else {
+                    Ok(format!("{root_prefix}/{inner}"))
+                }
+            }
+        }
+
+        let mut watched = BTreeSet::new();
+        for raw_entry in entries {
+            let root_prefix = normalize_frontend_watch_root_path(raw_entry)?;
+            let entry_path = Path::new(raw_entry);
+            let fs_root = if entry_path.is_absolute() {
+                entry_path.to_path_buf()
+            } else {
+                manifest_dir.join(entry_path)
+            };
+            watched.insert(root_prefix.clone());
+
+            match std::fs::metadata(&fs_root) {
+                Ok(metadata) => {
+                    if metadata.is_dir() {
+                        let mut active_dirs = HashSet::new();
+                        let mut dirs = Vec::new();
+                        let mut files = Vec::new();
+                        walk_dir(&fs_root, &mut active_dirs, &mut dirs, &mut files)?;
+                        for dir in &dirs {
+                            watched.insert(join_root(&root_prefix, &fs_root, dir)?);
+                        }
+                        for file in &files {
+                            watched.insert(join_root(&root_prefix, &fs_root, file)?);
+                        }
+                    } else if !metadata.is_file() {
+                        return Err(format!(
+                            "unsupported non-regular frontendDist entry: {}",
+                            fs_root.display()
+                        ));
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    if std::fs::symlink_metadata(&fs_root).is_ok() {
+                        return Err(format!(
+                            "broken symlink at frontendDist path {}: {err}",
+                            fs_root.display()
+                        ));
+                    }
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "failed to stat frontendDist path {}: {err}",
+                        fs_root.display()
+                    ));
+                }
+            }
+        }
+        Ok(watched.into_iter().collect())
+    }
+
+    #[test]
+    fn tauri_build_codegen_feature_and_context_artifact_are_configured() {
+        let cargo_toml: toml::Value =
+            toml::from_str(include_str!("../Cargo.toml")).expect("Cargo.toml should be valid TOML");
+        let tauri_build_features = cargo_toml
+            .get("build-dependencies")
+            .and_then(|deps| deps.get("tauri-build"))
+            .and_then(|dep| dep.get("features"))
+            .and_then(toml::Value::as_array)
+            .expect("build-dependencies.tauri-build.features should be an array");
+        assert!(
+            tauri_build_features
+                .iter()
+                .any(|item| item.as_str() == Some("codegen")),
+            "tauri-build codegen feature must be enabled"
+        );
+
+        let context_rs = std::path::Path::new(env!("OUT_DIR")).join("tauri-build-context.rs");
+        let metadata = std::fs::metadata(&context_rs)
+            .expect("OUT_DIR/tauri-build-context.rs should be generated by build.rs");
+        assert!(
+            metadata.len() > 0,
+            "OUT_DIR/tauri-build-context.rs must not be empty"
+        );
+
+        let lib_rs = include_str!("lib.rs").replace("\r\n", "\n");
+        let prod_section = lib_rs
+            .split("\n#[cfg(test)]\nmod tests")
+            .next()
+            .expect("lib.rs should contain production code before #[cfg(test)] mod tests");
+        assert!(
+            prod_section.contains("tauri::tauri_build_context!()"),
+            "production code must use tauri::tauri_build_context!()"
+        );
+        assert!(
+            !prod_section.contains("generate_context!"),
+            "production code must not call generate_context!"
+        );
+
+        let build_rs = include_str!("../build.rs");
+        assert!(build_rs.contains("tauri_build::CodegenContext::new()"));
+        assert!(build_rs.contains("tauri_build::try_build"));
+        assert!(!build_rs.contains("tauri_build::build()"));
+    }
+
+    #[test]
+    fn build_script_watches_all_frontend_dist_directories_and_assets() {
+        let snapshot_path =
+            std::path::Path::new(env!("OUT_DIR")).join("shoko-watched-frontend-dist.txt");
+        let snapshot_raw = std::fs::read_to_string(&snapshot_path)
+            .expect("OUT_DIR/shoko-watched-frontend-dist.txt should be written by build.rs");
+        let actual: Vec<String> = if snapshot_raw.is_empty() {
+            Vec::new()
+        } else {
+            snapshot_raw.lines().map(ToOwned::to_owned).collect()
+        };
+
+        let mut sorted = actual.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(
+            actual, sorted,
+            "shoko-watched-frontend-dist.txt must be sorted and contain no duplicates"
+        );
+
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let override_raw = std::env::var("TAURI_CONFIG").ok();
+        let entries = extract_frontend_dist_entries_from_config(
+            include_str!("../tauri.conf.json"),
+            override_raw.as_deref(),
+        )
+        .expect("tauri.conf.json frontendDist should parse");
+        let expected = collect_expected_frontend_dist_watch_paths(manifest_dir, &entries)
+            .expect("frontendDist directory should be scannable");
+
+        assert_eq!(
+            actual, expected,
+            "build.rs frontendDist watch list must match configured frontendDist tree on disk"
+        );
+    }
+
+    #[test]
+    fn frontend_dist_watch_validators_cover_empty_nested_commas_overrides_and_errors() {
+        use std::path::PathBuf;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        // 1. パス正規化と異常系
+        assert_eq!(
+            normalize_frontend_watch_root_path("../dist").unwrap(),
+            "../dist"
+        );
+        assert_eq!(
+            normalize_frontend_watch_root_path("./../dist/").unwrap(),
+            "../dist"
+        );
+        assert_eq!(
+            normalize_frontend_watch_root_path("..\\dist\\sub\\..").unwrap(),
+            "../dist"
+        );
+        assert_eq!(normalize_frontend_watch_root_path("dist").unwrap(), "dist");
+        assert!(normalize_frontend_watch_root_path("").is_err());
+        assert!(normalize_frontend_watch_root_path("../dist\nfoo").is_err());
+
+        // 2. tauri.conf.json + TAURI_CONFIG (RFC 7396) オーバーライド解決
+        let base_conf =
+            r#"{"build": {"frontendDist": "../dist", "devUrl": "http://localhost:1420"}}"#;
+        assert_eq!(
+            extract_frontend_dist_entries_from_config(base_conf, None).unwrap(),
+            vec!["../dist"]
+        );
+        assert_eq!(
+            extract_frontend_dist_entries_from_config(
+                base_conf,
+                Some(r#"{"build": {"frontendDist": ["../dist/a.html", "../dist/b.js"]}}"#),
+            )
+            .unwrap(),
+            vec!["../dist/a.html", "../dist/b.js"]
+        );
+        assert!(
+            extract_frontend_dist_entries_from_config(
+                base_conf,
+                Some(r#"{"build": {"frontendDist": "https://example.com/app"}}"#),
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            extract_frontend_dist_entries_from_config(
+                base_conf,
+                Some(r#"{"build": {"frontendDist": null}}"#),
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            extract_frontend_dist_entries_from_config(base_conf, Some("{invalid json")).is_err()
+        );
+
+        // 3. 実ディレクトリ走査（未作成 / 空 / ネスト + カンマ入り / シンボリックリンク / 循環 / 破損）
+        let unique_suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be after UNIX_EPOCH")
+            .as_nanos();
+        let temp_root = std::env::temp_dir().join(format!(
+            "shoko-frontend-dist-watch-test-{}-{unique_suffix}",
+            std::process::id()
+        ));
+        let _guard = TempDirGuard(temp_root.clone());
+        let manifest_dir = temp_root.join("src-tauri");
+        std::fs::create_dir_all(&manifest_dir).expect("temp manifest dir should create");
+        let dist_dir = temp_root.join("dist");
+        let entries = vec!["../dist".to_string()];
+
+        // 未作成 dist/ でもルートパスのみ監視対象に含める
+        assert_eq!(
+            collect_expected_frontend_dist_watch_paths(&manifest_dir, &entries).unwrap(),
+            vec!["../dist"]
+        );
+
+        // 空 dist/（CI の mkdir -p dist 相当）も許容
+        std::fs::create_dir_all(&dist_dir).expect("temp empty dist should create");
+        assert_eq!(
+            collect_expected_frontend_dist_watch_paths(&manifest_dir, &entries).unwrap(),
+            vec!["../dist"]
+        );
+
+        // ネストされたサブディレクトリおよびカンマ入りファイル名をソート順で収集
+        std::fs::create_dir_all(dist_dir.join("assets")).expect("temp assets dir should create");
+        std::fs::write(dist_dir.join("index.html"), b"<html></html>")
+            .expect("temp index.html should write");
+        std::fs::write(dist_dir.join("assets").join("app.js"), b"console.log(1)")
+            .expect("temp app.js should write");
+        std::fs::write(dist_dir.join("assets").join("chunk,v1.js"), b"export {}")
+            .expect("temp comma filename should write");
+        assert_eq!(
+            collect_expected_frontend_dist_watch_paths(&manifest_dir, &entries).unwrap(),
+            vec![
+                "../dist",
+                "../dist/assets",
+                "../dist/assets/app.js",
+                "../dist/assets/chunk,v1.js",
+                "../dist/index.html",
+            ]
+        );
+
+        // シンボリックリンク（通常解決・循環参照・破損リンク）検証
+        let external_dir = temp_root.join("external");
+        std::fs::create_dir_all(&external_dir).expect("external dir should create");
+        let external_file = external_dir.join("linked.txt");
+        std::fs::write(&external_file, b"linked").expect("external file should write");
+
+        #[cfg(unix)]
+        let symlink_result =
+            std::os::unix::fs::symlink(&external_file, dist_dir.join("linked.txt")).and_then(
+                |()| std::os::unix::fs::symlink(&external_dir, dist_dir.join("linked-dir")),
+            );
+        #[cfg(windows)]
+        let symlink_result =
+            std::os::windows::fs::symlink_file(&external_file, dist_dir.join("linked.txt"))
+                .and_then(|()| {
+                    std::os::windows::fs::symlink_dir(&external_dir, dist_dir.join("linked-dir"))
+                });
+
+        match symlink_result {
+            Ok(()) => {
+                let with_links =
+                    collect_expected_frontend_dist_watch_paths(&manifest_dir, &entries)
+                        .expect("valid symlinks under dist should resolve");
+                assert!(with_links.contains(&"../dist/linked.txt".to_string()));
+                assert!(with_links.contains(&"../dist/linked-dir/linked.txt".to_string()));
+
+                let cycle_path = dist_dir.join("cycle");
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&dist_dir, &cycle_path)
+                    .expect("cycle symlink should create");
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_dir(&dist_dir, &cycle_path)
+                    .expect("cycle symlink should create");
+                assert!(
+                    collect_expected_frontend_dist_watch_paths(&manifest_dir, &entries)
+                        .unwrap_err()
+                        .contains("symlink cycle")
+                );
+                let _ =
+                    std::fs::remove_file(&cycle_path).or_else(|_| std::fs::remove_dir(&cycle_path));
+
+                let missing_target = temp_root.join("missing-root");
+                let broken_root = temp_root.join("broken-dist");
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&missing_target, &broken_root)
+                    .expect("broken symlink should create");
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_dir(&missing_target, &broken_root)
+                    .expect("broken symlink should create");
+                assert!(
+                    collect_expected_frontend_dist_watch_paths(
+                        &manifest_dir,
+                        &["../broken-dist".to_string()],
+                    )
+                    .unwrap_err()
+                    .contains("broken symlink")
+                );
+            }
+            #[cfg(windows)]
+            Err(err) if err.raw_os_error() == Some(1314) => {
+                // Windows で開発者モード無効・非管理者権限（ERROR_PRIVILEGE_NOT_HELD）の環境ではスキップ
+            }
+            Err(err) => panic!("unexpected symlink creation error: {err}"),
+        }
+    }
+
+    #[cfg(not(dev))]
+    #[test]
+    fn embedded_frontend_assets_match_frontend_dist_files_on_disk() {
+        use std::collections::BTreeMap;
+        use std::path::{Path, PathBuf};
+        use tauri::utils::assets::AssetKey;
+        use tauri::utils::config::FrontendDist;
+
+        fn collect_disk_assets(prefix: &Path, dir: &Path, out: &mut BTreeMap<String, PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("dist directory should be readable") {
+                let entry = entry.expect("dist directory entry should be readable");
+                let path = entry.path();
+                let metadata = std::fs::metadata(&path).expect("dist entry should be stat-able");
+                if metadata.is_dir() {
+                    collect_disk_assets(prefix, &path, out);
+                } else if metadata.is_file() {
+                    let rel = path
+                        .strip_prefix(prefix)
+                        .expect("dist asset must reside under frontendDist prefix");
+                    let key: String = AssetKey::from(rel).into();
+                    out.insert(key, path);
+                }
+            }
+        }
+
+        let context: tauri::Context<tauri::test::MockRuntime> = tauri::tauri_build_context!();
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut disk_assets = BTreeMap::new();
+
+        match &context.config().build.frontend_dist {
+            Some(FrontendDist::Directory(dir)) => {
+                let root = if dir.is_absolute() {
+                    dir.clone()
+                } else {
+                    manifest_dir.join(dir)
+                };
+                collect_disk_assets(&root, &root, &mut disk_assets);
+            }
+            Some(FrontendDist::Files(files)) => {
+                for file in files {
+                    let full_path = if file.is_absolute() {
+                        file.clone()
+                    } else {
+                        manifest_dir.join(file)
+                    };
+                    let prefix = full_path
+                        .parent()
+                        .expect("frontendDist file entry should have parent directory");
+                    let rel = full_path
+                        .strip_prefix(prefix)
+                        .expect("frontendDist file should reside under its parent");
+                    let key: String = AssetKey::from(rel).into();
+                    disk_assets.insert(key, full_path);
+                }
+            }
+            Some(FrontendDist::Url(_)) | None => {}
+            other => panic!("unsupported FrontendDist variant: {other:?}"),
+        }
+
+        let embedded_keys: HashSet<String> = context
+            .assets()
+            .iter()
+            .map(|(key, _)| key.into_owned())
+            .collect();
+        let disk_keys: HashSet<String> = disk_assets.keys().cloned().collect();
+        assert_eq!(
+            embedded_keys, disk_keys,
+            "embedded asset keys must exactly match frontendDist files on disk"
+        );
+
+        let csp_enabled = context.config().app.security.csp.is_some();
+        for (key, disk_path) in disk_assets {
+            let embedded = context
+                .assets()
+                .get(&AssetKey::from(key.as_str()))
+                .unwrap_or_else(|| panic!("embedded asset missing for key: {key}"));
+            let is_html = disk_path.extension().and_then(|ext| ext.to_str()) == Some("html");
+            if !csp_enabled || !is_html {
+                let expected_bytes = std::fs::read(&disk_path)
+                    .unwrap_or_else(|err| panic!("failed to read {}: {err}", disk_path.display()));
+                assert_eq!(
+                    embedded.as_ref(),
+                    expected_bytes.as_slice(),
+                    "embedded asset bytes mismatch for {key} ({})",
+                    disk_path.display()
+                );
+            }
         }
     }
 }

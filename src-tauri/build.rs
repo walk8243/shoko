@@ -1,10 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::env;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-fn collect_icon_paths(
+const WATCHED_FRONTEND_DIST_SNAPSHOT_FILE: &str = "shoko-watched-frontend-dist.txt";
+
+fn collect_directory_tree_paths(
+    label: &str,
     dir: &Path,
     active_dirs: &mut HashSet<PathBuf>,
     dirs: &mut Vec<PathBuf>,
@@ -15,7 +18,7 @@ fn collect_icon_paths(
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "symlink cycle detected under icons directory: {}",
+                "symlink cycle detected under {label} directory: {}",
                 dir.display()
             ),
         ));
@@ -29,14 +32,14 @@ fn collect_icon_paths(
         // and broken symlinks fail fast instead of being misclassified as regular files.
         let metadata = fs::metadata(&path)?;
         if metadata.is_dir() {
-            collect_icon_paths(&path, active_dirs, dirs, files)?;
+            collect_directory_tree_paths(label, &path, active_dirs, dirs, files)?;
         } else if metadata.is_file() {
             files.push(path);
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "unsupported non-regular entry under icons directory: {}",
+                    "unsupported non-regular entry under {label} directory: {}",
                     path.display()
                 ),
             ));
@@ -47,7 +50,7 @@ fn collect_icon_paths(
     Ok(())
 }
 
-fn to_validated_slash_relative_path(base: &Path, path: &Path) -> String {
+fn to_validated_slash_relative_icon_path(base: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(base).unwrap_or_else(|_| {
         panic!(
             "icon path must reside under CARGO_MANIFEST_DIR ({}): {}",
@@ -94,50 +97,314 @@ fn to_validated_slash_relative_path(base: &Path, path: &Path) -> String {
     parts.join("/")
 }
 
+fn apply_json_merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
+    if let serde_json::Value::Object(patch_map) = patch {
+        if !target.is_object() {
+            *target = serde_json::Value::Object(serde_json::Map::new());
+        }
+        let target_map = target.as_object_mut().expect("target ensured as object");
+        for (key, value) in patch_map {
+            if value.is_null() {
+                target_map.remove(key);
+            } else {
+                let entry = target_map
+                    .entry(key.clone())
+                    .or_insert(serde_json::Value::Null);
+                apply_json_merge_patch(entry, value);
+            }
+        }
+    } else {
+        *target = patch.clone();
+    }
+}
+
+fn is_external_url(raw: &str) -> bool {
+    let Some((scheme, _rest)) = raw.split_once("://") else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    scheme.len() >= 2
+        && first.is_ascii_alphabetic()
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+}
+
+fn normalize_watch_root_path(raw: &str) -> String {
+    assert!(
+        !raw.is_empty(),
+        "frontendDist path entry in Tauri configuration must not be empty"
+    );
+    assert!(
+        !raw.contains(['\n', '\r']),
+        "frontendDist path entry must not contain newline characters: {raw:?}"
+    );
+
+    let bytes = raw.as_bytes();
+    let has_windows_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let is_abs = raw.starts_with('/') || raw.starts_with('\\') || has_windows_drive;
+
+    if is_abs {
+        let slash = raw.replace('\\', "/");
+        let trimmed = slash.trim_end_matches('/');
+        if trimmed.is_empty() {
+            "/".to_string()
+        } else if has_windows_drive && trimmed.len() == 2 {
+            format!("{trimmed}/")
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        let mut segments: Vec<&str> = Vec::new();
+        for seg in raw.split(['/', '\\']) {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    if let Some(last) = segments.last().copied()
+                        && last != ".."
+                    {
+                        segments.pop();
+                    } else {
+                        segments.push("..");
+                    }
+                }
+                normal => segments.push(normal),
+            }
+        }
+        if segments.is_empty() {
+            ".".to_string()
+        } else {
+            segments.join("/")
+        }
+    }
+}
+
+fn join_watch_root_and_inner(root_prefix: &str, root_dir: &Path, entry_path: &Path) -> String {
+    let relative = entry_path.strip_prefix(root_dir).unwrap_or_else(|_| {
+        panic!(
+            "frontendDist entry must reside under {}: {}",
+            root_dir.display(),
+            entry_path.display()
+        )
+    });
+
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => {
+                let part_str = part.to_str().unwrap_or_else(|| {
+                    panic!(
+                        "frontendDist path must be valid UTF-8: {}",
+                        entry_path.display()
+                    )
+                });
+                assert!(
+                    !part_str.contains(['\n', '\r']),
+                    "frontendDist path must not contain newline characters: {}",
+                    entry_path.display()
+                );
+                parts.push(part_str);
+            }
+            Component::CurDir => {}
+            other => panic!(
+                "unexpected non-normal path component ({other:?}) in frontendDist path: {}",
+                entry_path.display()
+            ),
+        }
+    }
+
+    if parts.is_empty() {
+        root_prefix.to_string()
+    } else {
+        let inner = parts.join("/");
+        if root_prefix == "." {
+            inner
+        } else if root_prefix.ends_with('/') {
+            format!("{root_prefix}{inner}")
+        } else {
+            format!("{root_prefix}/{inner}")
+        }
+    }
+}
+
+fn extract_configured_frontend_dist_entries(manifest_dir: &Path) -> Vec<String> {
+    let config_path = manifest_dir.join("tauri.conf.json");
+    let raw_config = fs::read_to_string(&config_path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", config_path.display()));
+    let mut config: serde_json::Value = serde_json::from_str(&raw_config)
+        .unwrap_or_else(|err| panic!("failed to parse {}: {err}", config_path.display()));
+
+    if let Ok(override_raw) = env::var("TAURI_CONFIG")
+        && !override_raw.trim().is_empty()
+    {
+        let patch: serde_json::Value = serde_json::from_str(&override_raw)
+            .unwrap_or_else(|err| panic!("failed to parse TAURI_CONFIG env var: {err}"));
+        apply_json_merge_patch(&mut config, &patch);
+    }
+
+    let Some(frontend_dist) = config.get("build").and_then(|b| b.get("frontendDist")) else {
+        return Vec::new();
+    };
+
+    match frontend_dist {
+        serde_json::Value::Null => Vec::new(),
+        serde_json::Value::String(s) => {
+            if is_external_url(s) {
+                Vec::new()
+            } else {
+                vec![s.clone()]
+            }
+        }
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .unwrap_or_else(|| {
+                        panic!("build.frontendDist array entry must be a string: {item}")
+                    })
+                    .to_string()
+            })
+            .collect(),
+        other => panic!("unsupported build.frontendDist value in Tauri config: {other}"),
+    }
+}
+
+fn collect_watched_frontend_dist_paths(manifest_dir: &Path) -> Vec<String> {
+    let configured_entries = extract_configured_frontend_dist_entries(manifest_dir);
+    let mut watched = BTreeSet::new();
+
+    for raw_entry in &configured_entries {
+        let root_prefix = normalize_watch_root_path(raw_entry);
+        let entry_path = Path::new(raw_entry);
+        let fs_root = if entry_path.is_absolute() {
+            entry_path.to_path_buf()
+        } else {
+            manifest_dir.join(entry_path)
+        };
+
+        // Always watch the configured root path itself so transitions from a not-yet-created
+        // dist/ directory to a populated dist/ directory also re-trigger build.rs.
+        watched.insert(root_prefix.clone());
+
+        match fs::metadata(&fs_root) {
+            Ok(metadata) => {
+                if metadata.is_dir() {
+                    let mut active_dirs = HashSet::new();
+                    let mut dirs = Vec::new();
+                    let mut files = Vec::new();
+                    collect_directory_tree_paths(
+                        "frontendDist",
+                        &fs_root,
+                        &mut active_dirs,
+                        &mut dirs,
+                        &mut files,
+                    )
+                    .unwrap_or_else(|err| panic!("failed to scan {}: {err}", fs_root.display()));
+
+                    for dir in &dirs {
+                        watched.insert(join_watch_root_and_inner(&root_prefix, &fs_root, dir));
+                    }
+                    for file in &files {
+                        watched.insert(join_watch_root_and_inner(&root_prefix, &fs_root, file));
+                    }
+                } else if metadata.is_file() {
+                    // Single file entry in FrontendDist::Files is already covered by root_prefix.
+                } else {
+                    panic!(
+                        "unsupported non-regular frontendDist entry: {}",
+                        fs_root.display()
+                    );
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                if fs::symlink_metadata(&fs_root).is_ok() {
+                    panic!(
+                        "broken symlink at frontendDist path {}: {err}",
+                        fs_root.display()
+                    );
+                }
+            }
+            Err(err) => {
+                panic!(
+                    "failed to stat frontendDist path {}: {err}",
+                    fs_root.display()
+                );
+            }
+        }
+    }
+
+    watched.into_iter().collect()
+}
+
 fn main() {
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"));
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR must be set"));
     let icons_dir = manifest_dir.join("icons");
 
-    // tauri_build::build() emits rerun-if-changed only for tauri.conf.json and capabilities,
-    // which disables Cargo's implicit scan and leaves Windows resource.lib stale after in-place
-    // icon updates. Watch build.rs, icons/ directories, and every icon file explicitly.
+    // tauri-build emits rerun-if-changed only for tauri.conf.json, capabilities, bundle.icon, and
+    // the top-level frontendDist directory, which misses subdirectories and in-place file edits.
+    // Watch build.rs, icons/**, and frontendDist/** explicitly so incremental builds stay fresh.
     println!("cargo:rerun-if-changed=build.rs");
 
-    let mut active_dirs = HashSet::new();
-    let mut dirs = Vec::new();
-    let mut files = Vec::new();
-    collect_icon_paths(&icons_dir, &mut active_dirs, &mut dirs, &mut files)
-        .unwrap_or_else(|err| panic!("failed to scan {}: {err}", icons_dir.display()));
+    let mut active_icon_dirs = HashSet::new();
+    let mut icon_dirs = Vec::new();
+    let mut icon_files = Vec::new();
+    collect_directory_tree_paths(
+        "icons",
+        &icons_dir,
+        &mut active_icon_dirs,
+        &mut icon_dirs,
+        &mut icon_files,
+    )
+    .unwrap_or_else(|err| panic!("failed to scan {}: {err}", icons_dir.display()));
 
-    let mut watched_dirs: Vec<String> = dirs
+    let mut watched_icon_dirs: Vec<String> = icon_dirs
         .iter()
-        .map(|dir| to_validated_slash_relative_path(&manifest_dir, dir))
+        .map(|dir| to_validated_slash_relative_icon_path(&manifest_dir, dir))
         .collect();
-    let mut watched_files: Vec<String> = files
+    let mut watched_icon_files: Vec<String> = icon_files
         .iter()
-        .map(|file| to_validated_slash_relative_path(&manifest_dir, file))
+        .map(|file| to_validated_slash_relative_icon_path(&manifest_dir, file))
         .collect();
     assert!(
-        !watched_files.is_empty(),
+        !watched_icon_files.is_empty(),
         "no icon files found under {}",
         icons_dir.display()
     );
 
-    watched_dirs.sort();
-    watched_files.sort();
+    watched_icon_dirs.sort();
+    watched_icon_files.sort();
 
-    for dir in &watched_dirs {
+    for dir in &watched_icon_dirs {
         println!("cargo:rerun-if-changed={dir}");
     }
-    for file in &watched_files {
+    for file in &watched_icon_files {
         println!("cargo:rerun-if-changed={file}");
     }
 
     println!(
         "cargo:rustc-env=SHOKO_WATCHED_ICONS={}",
-        watched_files.join(",")
+        watched_icon_files.join(",")
     );
 
-    tauri_build::build()
+    let watched_frontend_dist = collect_watched_frontend_dist_paths(&manifest_dir);
+    for entry in &watched_frontend_dist {
+        println!("cargo:rerun-if-changed={entry}");
+    }
+    fs::write(
+        out_dir.join(WATCHED_FRONTEND_DIST_SNAPSHOT_FILE),
+        watched_frontend_dist.join("\n"),
+    )
+    .unwrap_or_else(|err| {
+        panic!(
+            "failed to write {}: {err}",
+            out_dir.join(WATCHED_FRONTEND_DIST_SNAPSHOT_FILE).display()
+        )
+    });
+
+    let attributes = tauri_build::Attributes::new().codegen(tauri_build::CodegenContext::new());
+    tauri_build::try_build(attributes)
+        .unwrap_or_else(|err| panic!("failed to run tauri-build: {err:#}"));
 }
