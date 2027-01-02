@@ -40,6 +40,15 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Upload frontend dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   rust:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
@@ -58,64 +67,13 @@ jobs:
 
       - name: Install Tauri v2 Linux dependencies
         timeout-minutes: 10
-        run: |
-          set -euo pipefail
-
-          packages=(
-            libwebkit2gtk-4.1-dev
-            libayatana-appindicator3-dev
-            librsvg2-dev
-            libssl-dev
-            libxdo-dev
-          )
-
-          apt_opts=(
-            -o Acquire::Retries=3
-            -o Acquire::http::Timeout=20
-            -o Acquire::https::Timeout=20
-          )
-
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            apt_opts+=(
-              -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
-              -o Dir::Etc::sourceparts=-
-              -o APT::Get::List-Cleanup=0
-            )
-          fi
-
-          download_deps() {
-            sudo DEBIAN_FRONTEND=noninteractive timeout -k 15s 120s \
-              apt-get "${apt_opts[@]}" update &&
-              sudo DEBIAN_FRONTEND=noninteractive timeout -k 15s 180s \
-                apt-get "${apt_opts[@]}" install -y --no-install-recommends --no-upgrade --download-only \
-                "${packages[@]}"
-          }
-
-          if ! download_deps; then
-            echo "::warning::Primary Ubuntu apt mirror timed out or failed; switching away from azure.archive.ubuntu.com and retrying..."
-            if [ -f /etc/apt/apt-mirrors.txt ]; then
-              if grep -Eqv '^[[:space:]]*(#|$)|azure\.archive\.ubuntu\.com' /etc/apt/apt-mirrors.txt; then
-                sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
-              else
-                printf 'http://archive.ubuntu.com/ubuntu/\n' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-              fi
-            fi
-            for src in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
-              if [ -f "$src" ]; then
-                sudo sed -i -E 's|https?://[^/[:space:]]*azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$src"
-              fi
-            done
-            download_deps
-          fi
-
-          sudo DEBIAN_FRONTEND=noninteractive \
-            apt-get "${apt_opts[@]}" install -y --no-install-recommends --no-upgrade \
-            "${packages[@]}"
+        uses: ./.github/actions/setup-tauri-linux-deps
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          key: dev
 
       - name: Prepare frontendDist placeholder
         run: mkdir -p dist
@@ -125,3 +83,39 @@ jobs:
 
       - name: Run tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  integration:
+    name: Integration (custom-protocol, dist)
+    needs: [frontend, rust]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install Tauri v2 Linux dependencies
+        timeout-minutes: 10
+        uses: ./.github/actions/setup-tauri-linux-deps
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: custom-protocol
+
+      - name: Download frontend dist artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Run Clippy (custom-protocol)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings
+
+      - name: Run tests (custom-protocol)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
