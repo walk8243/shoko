@@ -1097,6 +1097,573 @@ function validateReleaseWorkflow(
   }
 }
 
+interface CiWorkflowStep {
+  readonly uses?: string | undefined;
+  readonly run?: string | undefined;
+  readonly with: Readonly<Record<string, string>>;
+}
+
+interface CiWorkflowJob {
+  readonly name?: string | undefined;
+  readonly needs: readonly string[];
+  readonly steps: readonly CiWorkflowStep[];
+}
+
+function parseInlineYamlList(raw: string): readonly string[] | undefined {
+  const match = /^\[(.*)\]$/.exec(raw.trim());
+  const body = match?.[1];
+  if (body === undefined) {
+    return undefined;
+  }
+  const trimmedBody = body.trim();
+  if (trimmedBody.length === 0) {
+    return [];
+  }
+  return trimmedBody
+    .split(',')
+    .map((item) => stripYamlScalarValue(item))
+    .filter((item) => item.length > 0);
+}
+
+function validateCiWorkflow(ciYaml: string): void {
+  const lines = ciYaml.split(/\r?\n/);
+
+  // 1. on.push.branches および on.pull_request.branches に main が含まれること
+  let inOnSection = false;
+  let onIndent = 0;
+  let currentEvent: 'push' | 'pull_request' | undefined;
+  let eventIndent = 0;
+  let inBranches = false;
+  let branchesIndent = 0;
+  let hasPushMain = false;
+  let hasPrMain = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = getYamlIndent(rawLine);
+
+    if (!inOnSection) {
+      if (indent === 0 && /^on:\s*$/.test(trimmed)) {
+        inOnSection = true;
+        onIndent = indent;
+      }
+      continue;
+    }
+
+    if (indent <= onIndent) {
+      break;
+    }
+
+    if (inBranches && indent <= branchesIndent) {
+      inBranches = false;
+    }
+    if (currentEvent !== undefined && indent <= eventIndent) {
+      currentEvent = undefined;
+      inBranches = false;
+    }
+
+    if (/^push:\s*$/.test(trimmed)) {
+      currentEvent = 'push';
+      eventIndent = indent;
+      continue;
+    }
+    if (/^pull_request:\s*$/.test(trimmed)) {
+      currentEvent = 'pull_request';
+      eventIndent = indent;
+      continue;
+    }
+    if (currentEvent !== undefined && /^branches:\s*/.test(trimmed)) {
+      const rest = trimmed.slice('branches:'.length).trim();
+      const inlineList =
+        rest.length > 0 ? parseInlineYamlList(rest) : undefined;
+      if (inlineList !== undefined) {
+        if (inlineList.includes('main')) {
+          if (currentEvent === 'push') {
+            hasPushMain = true;
+          } else {
+            hasPrMain = true;
+          }
+        }
+      } else if (rest.length === 0) {
+        inBranches = true;
+        branchesIndent = indent;
+      }
+      continue;
+    }
+    if (inBranches && trimmed.startsWith('- ')) {
+      const branch = stripYamlScalarValue(trimmed.slice(2));
+      if (branch === 'main') {
+        if (currentEvent === 'push') {
+          hasPushMain = true;
+        } else {
+          hasPrMain = true;
+        }
+      }
+    }
+  }
+
+  if (!hasPushMain) {
+    throw new Error('ci.yml must trigger on push to "main"');
+  }
+  if (!hasPrMain) {
+    throw new Error('ci.yml must trigger on pull_request to "main"');
+  }
+
+  // 2. トップレベル permissions が contents: read のみ（最小権限）であること
+  const jobsLineIndex = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+  if (jobsLineIndex === -1) {
+    throw new Error('ci.yml must define a top-level jobs section');
+  }
+  const headerLines = lines.slice(0, jobsLineIndex);
+  let inTopPermissions = false;
+  const topPermissionEntries: string[] = [];
+  for (const rawLine of headerLines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = getYamlIndent(rawLine);
+    if (indent === 0) {
+      if (/^permissions:\s+\S+/.test(trimmed)) {
+        throw new Error(
+          'ci.yml top-level permissions must not use shorthand like write-all/read-all',
+        );
+      }
+      inTopPermissions = /^permissions:\s*$/.test(trimmed);
+      continue;
+    }
+    if (inTopPermissions) {
+      const entryWithoutComment = trimmed.split('#')[0]?.trim() ?? trimmed;
+      topPermissionEntries.push(entryWithoutComment);
+    }
+  }
+  if (
+    topPermissionEntries.length !== 1 ||
+    !/^contents:\s*['"]?read['"]?$/.test(topPermissionEntries[0] ?? '')
+  ) {
+    throw new Error(
+      'ci.yml must declare top-level permissions with only "contents: read"',
+    );
+  }
+
+  // 3. jobs セクションの解析（frontend / rust / integration の 3 ジョブ厳密一致）
+  const jobs = new Map<string, CiWorkflowJob>();
+  let jobIndent: number | undefined;
+  let currentJobId: string | undefined;
+  let jobChildIndent: number | undefined;
+  let currentJobName: string | undefined;
+  let currentJobNeeds: string[] = [];
+  let currentJobSteps: CiWorkflowStep[] = [];
+  let inNeedsBlock = false;
+  let inJobSteps = false;
+  let stepIndent: number | undefined;
+  let stepLines: string[] = [];
+
+  const flushStep = () => {
+    if (stepLines.length === 0 || stepIndent === undefined) {
+      stepLines = [];
+      return;
+    }
+    const normalizedStepLines = stepLines.map((line, index) => {
+      if (index === 0) {
+        const dashMatch = /^(\s*)-\s(.*)$/.exec(line);
+        if (dashMatch?.[1] !== undefined && dashMatch[2] !== undefined) {
+          return `${dashMatch[1]}  ${dashMatch[2]}`;
+        }
+      }
+      return line;
+    });
+    const stepKeyIndent = stepIndent + 2;
+    let uses: string | undefined;
+    let run: string | undefined;
+    const withMap: Record<string, string> = {};
+    let inWith = false;
+
+    for (const line of normalizedStepLines) {
+      const lineIndent = getYamlIndent(line);
+      const trimmed = line.trim();
+      if (lineIndent === stepKeyIndent) {
+        inWith = false;
+        const usesMatch = /^uses:\s*(.+)$/.exec(trimmed);
+        if (usesMatch?.[1] !== undefined) {
+          uses = stripYamlScalarValue(usesMatch[1]);
+          continue;
+        }
+        const runMatch = /^run:\s*(.+)$/.exec(trimmed);
+        if (runMatch?.[1] !== undefined) {
+          run = stripYamlScalarValue(runMatch[1]);
+          continue;
+        }
+        if (/^with:\s*(?:#.*)?$/.test(trimmed)) {
+          inWith = true;
+        }
+        continue;
+      }
+      if (inWith && lineIndent > stepKeyIndent) {
+        const colonIndex = trimmed.indexOf(':');
+        if (colonIndex > 0) {
+          const key = trimmed.slice(0, colonIndex).trim();
+          const val = stripYamlScalarValue(trimmed.slice(colonIndex + 1));
+          withMap[key] = val;
+        }
+      }
+    }
+
+    currentJobSteps.push({ uses, run, with: withMap });
+    stepLines = [];
+  };
+
+  const flushJob = () => {
+    flushStep();
+    stepIndent = undefined;
+    if (currentJobId !== undefined) {
+      if (jobs.has(currentJobId)) {
+        throw new Error(`ci.yml contains duplicate job id "${currentJobId}"`);
+      }
+      jobs.set(currentJobId, {
+        name: currentJobName,
+        needs: currentJobNeeds,
+        steps: currentJobSteps,
+      });
+    }
+    currentJobId = undefined;
+    jobChildIndent = undefined;
+    currentJobName = undefined;
+    currentJobNeeds = [];
+    currentJobSteps = [];
+    inNeedsBlock = false;
+    inJobSteps = false;
+  };
+
+  for (const rawLine of lines.slice(jobsLineIndex + 1)) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = getYamlIndent(rawLine);
+    if (indent === 0) {
+      break;
+    }
+    if (jobIndent === undefined) {
+      jobIndent = indent;
+    }
+    if (indent === jobIndent) {
+      flushJob();
+      const jobMatch = /^([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(trimmed);
+      currentJobId = jobMatch?.[1];
+      continue;
+    }
+    if (currentJobId === undefined || indent < jobIndent) {
+      continue;
+    }
+    if (jobChildIndent === undefined || indent < jobChildIndent) {
+      jobChildIndent = indent;
+    }
+    if (indent === jobChildIndent) {
+      flushStep();
+      stepIndent = undefined;
+      inNeedsBlock = false;
+      inJobSteps = false;
+
+      const nameMatch = /^name:\s*(.+)$/.exec(trimmed);
+      if (nameMatch?.[1] !== undefined) {
+        currentJobName = stripYamlScalarValue(nameMatch[1]);
+        continue;
+      }
+      const needsMatch = /^needs:\s*(.*)$/.exec(trimmed);
+      if (needsMatch?.[1] !== undefined) {
+        const rest = needsMatch[1].trim();
+        if (rest.length === 0) {
+          inNeedsBlock = true;
+        } else {
+          const inlineNeeds = parseInlineYamlList(rest);
+          if (inlineNeeds !== undefined) {
+            currentJobNeeds.push(...inlineNeeds);
+          } else {
+            currentJobNeeds.push(stripYamlScalarValue(rest));
+          }
+        }
+        continue;
+      }
+      if (/^steps:\s*(?:#.*)?$/.test(trimmed)) {
+        inJobSteps = true;
+      }
+      continue;
+    }
+
+    if (inNeedsBlock && trimmed.startsWith('- ')) {
+      currentJobNeeds.push(stripYamlScalarValue(trimmed.slice(2)));
+      continue;
+    }
+
+    if (!inJobSteps) {
+      continue;
+    }
+
+    const isListItem = /^\s*-\s+/.test(rawLine);
+    if (stepIndent !== undefined && indent <= stepIndent) {
+      flushStep();
+      stepIndent = undefined;
+    }
+    if (isListItem && stepIndent === undefined) {
+      stepIndent = indent;
+      stepLines.push(rawLine);
+      continue;
+    }
+    if (stepIndent !== undefined) {
+      stepLines.push(rawLine);
+    }
+  }
+  flushJob();
+
+  const expectedJobIds = ['frontend', 'rust', 'integration'];
+  const actualJobIds = [...jobs.keys()];
+  if (
+    actualJobIds.length !== expectedJobIds.length ||
+    expectedJobIds.some((id) => !jobs.has(id))
+  ) {
+    throw new Error(
+      `ci.yml must define exactly jobs [${expectedJobIds.join(', ')}], got [${actualJobIds.join(', ')}]`,
+    );
+  }
+
+  const frontendJob = jobs.get('frontend');
+  const rustJob = jobs.get('rust');
+  const integrationJob = jobs.get('integration');
+  if (
+    frontendJob === undefined ||
+    rustJob === undefined ||
+    integrationJob === undefined
+  ) {
+    throw new Error('ci.yml required jobs are missing');
+  }
+
+  if (frontendJob.name !== 'Frontend (Lint, Test, Build)') {
+    throw new Error(
+      `ci.yml frontend job name must be "Frontend (Lint, Test, Build)", got "${frontendJob.name ?? ''}"`,
+    );
+  }
+  if (rustJob.name !== 'Rust (fmt, clippy, test)') {
+    throw new Error(
+      `ci.yml rust job name must be "Rust (fmt, clippy, test)", got "${rustJob.name ?? ''}"`,
+    );
+  }
+  if (integrationJob.name !== 'Integration (custom-protocol, dist)') {
+    throw new Error(
+      `ci.yml integration job name must be "Integration (custom-protocol, dist)", got "${integrationJob.name ?? ''}"`,
+    );
+  }
+
+  if (frontendJob.needs.length !== 0) {
+    throw new Error('ci.yml frontend job must run in parallel without needs');
+  }
+  if (rustJob.needs.length !== 0) {
+    throw new Error('ci.yml rust job must run in parallel without needs');
+  }
+  const integrationNeedsSet = new Set(integrationJob.needs);
+  if (
+    integrationJob.needs.length !== 2 ||
+    integrationNeedsSet.size !== 2 ||
+    !integrationNeedsSet.has('frontend') ||
+    !integrationNeedsSet.has('rust')
+  ) {
+    throw new Error(
+      `ci.yml integration job must declare needs: [frontend, rust], got [${integrationJob.needs.join(', ')}]`,
+    );
+  }
+
+  // 4. frontend ジョブのステップ順序と Artifact アップロード設定
+  const npmCiIdx = frontendJob.steps.findIndex((s) => s.run === 'npm ci');
+  const npmCheckIdx = frontendJob.steps.findIndex(
+    (s) => s.run === 'npm run check',
+  );
+  const npmTestIdx = frontendJob.steps.findIndex((s) => s.run === 'npm test');
+  const npmBuildIdx = frontendJob.steps.findIndex(
+    (s) => s.run === 'npm run build',
+  );
+  const uploadIdx = frontendJob.steps.findIndex((s) =>
+    s.uses?.startsWith('actions/upload-artifact@'),
+  );
+  if (
+    npmCiIdx === -1 ||
+    npmCheckIdx === -1 ||
+    npmTestIdx === -1 ||
+    npmBuildIdx === -1 ||
+    uploadIdx === -1
+  ) {
+    throw new Error(
+      'ci.yml frontend job must run npm ci, npm run check, npm test, npm run build, and actions/upload-artifact',
+    );
+  }
+  if (
+    !(
+      npmCiIdx < npmCheckIdx &&
+      npmCheckIdx < npmTestIdx &&
+      npmTestIdx < npmBuildIdx &&
+      npmBuildIdx < uploadIdx
+    )
+  ) {
+    throw new Error(
+      'ci.yml frontend job steps must run in order: npm ci -> npm run check -> npm test -> npm run build -> upload-artifact',
+    );
+  }
+  const uploadStep = frontendJob.steps[uploadIdx];
+  const uploadPath = uploadStep?.with['path'];
+  if (
+    uploadStep?.with['name'] !== 'frontend-dist' ||
+    (uploadPath !== 'dist/' && uploadPath !== 'dist') ||
+    uploadStep?.with['include-hidden-files'] !== 'true' ||
+    uploadStep?.with['if-no-files-found'] !== 'error' ||
+    uploadStep?.with['retention-days'] !== '1'
+  ) {
+    throw new Error(
+      `ci.yml frontend upload-artifact config mismatch: ${JSON.stringify(uploadStep?.with)}`,
+    );
+  }
+
+  // 5. rust ジョブの単体検証（空 dist/・dev モード・Node 非依存・キャッシュ分離・Composite Action）
+  if (
+    rustJob.steps.some(
+      (s) =>
+        s.uses?.startsWith('actions/setup-node@') ||
+        s.uses?.startsWith('actions/download-artifact@') ||
+        (s.run !== undefined &&
+          /\b(?:npm\s+ci|npm\s+run\s+build)\b|--features\s+tauri\/custom-protocol\b/.test(
+            s.run,
+          )),
+    )
+  ) {
+    throw new Error(
+      'ci.yml rust job must remain standalone dev mode without Node build, download-artifact, or custom-protocol',
+    );
+  }
+  if (
+    !rustJob.steps.some(
+      (s) => s.uses === './.github/actions/setup-tauri-linux-deps',
+    )
+  ) {
+    throw new Error(
+      'ci.yml rust job must use ./.github/actions/setup-tauri-linux-deps',
+    );
+  }
+  const rustCacheStep = rustJob.steps.find((s) =>
+    s.uses?.startsWith('Swatinem/rust-cache@'),
+  );
+  const rustCacheKey = rustCacheStep?.with['key'];
+  if (
+    rustCacheStep?.with['workspaces'] !== 'src-tauri -> target' ||
+    rustCacheKey === undefined ||
+    rustCacheKey.length === 0
+  ) {
+    throw new Error(
+      'ci.yml rust job must configure Swatinem/rust-cache with workspaces "src-tauri -> target" and a non-empty key',
+    );
+  }
+  const rustFmtIdx = rustJob.steps.findIndex(
+    (s) => s.run === 'cargo fmt --manifest-path src-tauri/Cargo.toml --check',
+  );
+  const rustMkdirIdx = rustJob.steps.findIndex(
+    (s) => s.run === 'mkdir -p dist',
+  );
+  const rustClippyIdx = rustJob.steps.findIndex(
+    (s) =>
+      s.run ===
+      'cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings',
+  );
+  const rustTestIdx = rustJob.steps.findIndex(
+    (s) => s.run === 'cargo test --manifest-path src-tauri/Cargo.toml',
+  );
+  if (
+    rustFmtIdx === -1 ||
+    rustMkdirIdx === -1 ||
+    rustClippyIdx === -1 ||
+    rustTestIdx === -1
+  ) {
+    throw new Error(
+      'ci.yml rust job must run cargo fmt --check, mkdir -p dist, cargo clippy, and cargo test',
+    );
+  }
+  if (!(rustMkdirIdx < rustClippyIdx && rustMkdirIdx < rustTestIdx)) {
+    throw new Error(
+      'ci.yml rust job must create empty dist placeholder (mkdir -p dist) before clippy and test',
+    );
+  }
+
+  // 6. integration ジョブの結合検証（実 dist/ Artifact・custom-protocol・キャッシュ分離・Composite Action）
+  if (
+    !integrationJob.steps.some(
+      (s) => s.uses === './.github/actions/setup-tauri-linux-deps',
+    )
+  ) {
+    throw new Error(
+      'ci.yml integration job must use ./.github/actions/setup-tauri-linux-deps',
+    );
+  }
+  const integrationCacheStep = integrationJob.steps.find((s) =>
+    s.uses?.startsWith('Swatinem/rust-cache@'),
+  );
+  const integrationCacheKey = integrationCacheStep?.with['key'];
+  if (
+    integrationCacheStep?.with['workspaces'] !== 'src-tauri -> target' ||
+    integrationCacheKey === undefined ||
+    integrationCacheKey.length === 0
+  ) {
+    throw new Error(
+      'ci.yml integration job must configure Swatinem/rust-cache with workspaces "src-tauri -> target" and a non-empty key',
+    );
+  }
+  if (integrationCacheKey === rustCacheKey) {
+    throw new Error(
+      `ci.yml rust and integration jobs must use distinct Swatinem/rust-cache keys (both "${rustCacheKey}")`,
+    );
+  }
+  if (
+    integrationJob.steps.some(
+      (s) => s.run !== undefined && /\bmkdir\s+-p\s+dist\b/.test(s.run),
+    )
+  ) {
+    throw new Error(
+      'ci.yml integration job must not use mkdir -p dist placeholder',
+    );
+  }
+  const downloadIdx = integrationJob.steps.findIndex((s) =>
+    s.uses?.startsWith('actions/download-artifact@'),
+  );
+  const intClippyIdx = integrationJob.steps.findIndex(
+    (s) =>
+      s.run ===
+      'cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings',
+  );
+  const intTestIdx = integrationJob.steps.findIndex(
+    (s) =>
+      s.run ===
+      'cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol',
+  );
+  if (downloadIdx === -1 || intClippyIdx === -1 || intTestIdx === -1) {
+    throw new Error(
+      'ci.yml integration job must download frontend-dist and run custom-protocol clippy and test',
+    );
+  }
+  const downloadStep = integrationJob.steps[downloadIdx];
+  const downloadPath = downloadStep?.with['path'];
+  if (
+    downloadStep?.with['name'] !== 'frontend-dist' ||
+    (downloadPath !== 'dist' && downloadPath !== 'dist/')
+  ) {
+    throw new Error(
+      `ci.yml integration download-artifact config mismatch: ${JSON.stringify(downloadStep?.with)}`,
+    );
+  }
+  if (!(downloadIdx < intClippyIdx && downloadIdx < intTestIdx)) {
+    throw new Error(
+      'ci.yml integration job must download frontend-dist before custom-protocol clippy and test',
+    );
+  }
+}
+
 function extractReadmeRuntimeVersions(
   readme: string,
   runtimeLabel: 'Node.js' | 'npm',
@@ -1234,6 +1801,59 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
     expect(() =>
       validateReleaseWorkflow(readUtf8('.github/workflows/release.yml')),
     ).not.toThrow();
+  });
+
+  it('ci.ymlの3ジョブ構成・Composite Action・README.md・PRテンプレートが整合している', () => {
+    expect(() =>
+      validateCiWorkflow(readUtf8('.github/workflows/ci.yml')),
+    ).not.toThrow();
+
+    const linuxDepsAction = readUtf8(
+      '.github/actions/setup-tauri-linux-deps/action.yml',
+    );
+    expect(linuxDepsAction).toMatch(/^\s*using:\s*['"]?composite['"]?\s*$/m);
+    for (const pkg of [
+      'libwebkit2gtk-4.1-dev',
+      'libayatana-appindicator3-dev',
+      'librsvg2-dev',
+      'libssl-dev',
+      'libxdo-dev',
+    ]) {
+      expect(linuxDepsAction).toContain(pkg);
+    }
+
+    const readme = readUtf8('README.md');
+    const devSection = readme.split('## 開発コマンド')[1]?.split('## CI')[0];
+    expect(devSection).toBeDefined();
+    expect(devSection).toContain(
+      'cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings',
+    );
+    expect(devSection).toContain(
+      'cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol',
+    );
+
+    const ciSection = readme
+      .split('## CI（継続的インテグレーション）')[1]
+      ?.split('## CD（マルチ OS ビルド＆リリース自動化）')[0];
+    expect(ciSection).toBeDefined();
+    expect(ciSection).toContain('3 ジョブ');
+    expect(ciSection).not.toContain('2 ジョブを並列で自動実行');
+    expect(ciSection).not.toContain('CI 2 ジョブ');
+    for (const jobName of [
+      'Frontend (Lint, Test, Build)',
+      'Rust (fmt, clippy, test)',
+      'Integration (custom-protocol, dist)',
+    ]) {
+      expect(ciSection).toContain(jobName);
+    }
+
+    const prTemplate = readUtf8('.github/pull_request_template.md');
+    expect(prTemplate).toContain(
+      'cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings',
+    );
+    expect(prTemplate).toContain(
+      'cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol',
+    );
   });
 
   it('Tauriバンドルメタデータ・Windows日本語インストーラー設定が主要マニフェスト・LICENSE・release.yml・README.mdと整合している', () => {
@@ -1897,6 +2517,179 @@ jobs:
         ),
       ),
     ).toThrow(/msi:_ja-JP\.msi/);
+  });
+
+  it('ci.ymlの3ジョブ構成・Artifact連携・キャッシュ分離・custom-protocol手順ドリフトを検出できる', () => {
+    const validCiYaml = `
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    name: Frontend (Lint, Test, Build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint and format check
+        run: npm run check
+      - name: Run tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Upload frontend dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+  rust:
+    name: Rust (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - name: Install Tauri v2 Linux dependencies
+        uses: ./.github/actions/setup-tauri-linux-deps
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: dev
+      - name: Prepare frontendDist placeholder
+        run: mkdir -p dist
+      - name: Run Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+  integration:
+    name: Integration (custom-protocol, dist)
+    needs: [frontend, rust]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Tauri v2 Linux dependencies
+        uses: ./.github/actions/setup-tauri-linux-deps
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: custom-protocol
+      - name: Download frontend dist artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+      - name: Run Clippy (custom-protocol)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings
+      - name: Run tests (custom-protocol)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+`;
+    expect(() => validateCiWorkflow(validCiYaml)).not.toThrow();
+
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace('  push:\n    branches: [main]\n', ''),
+      ),
+    ).toThrow(/push to "main"/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace('  pull_request:\n    branches: [main]\n', ''),
+      ),
+    ).toThrow(/pull_request to "main"/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          'permissions:\n  contents: read',
+          'permissions:\n  contents: read\n  actions: read',
+        ),
+      ),
+    ).toThrow(/only "contents: read"/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          '    name: Integration (custom-protocol, dist)',
+          '    name: Wrong Name',
+        ),
+      ),
+    ).toThrow(/Integration \(custom-protocol, dist\)/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          '    name: Rust (fmt, clippy, test)\n    runs-on: ubuntu-latest',
+          '    name: Rust (fmt, clippy, test)\n    needs: [frontend]\n    runs-on: ubuntu-latest',
+        ),
+      ),
+    ).toThrow(/without needs/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace('needs: [frontend, rust]', 'needs: [frontend]'),
+      ),
+    ).toThrow(/needs: \[frontend, rust\]/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          'name: frontend-dist\n          path: dist/',
+          'name: wrong\n          path: dist/',
+        ),
+      ),
+    ).toThrow(/upload-artifact config mismatch/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          'include-hidden-files: true',
+          'include-hidden-files: false',
+        ),
+      ),
+    ).toThrow(/upload-artifact config mismatch/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace('run: mkdir -p dist', 'run: echo skipped'),
+      ),
+    ).toThrow(/mkdir -p dist/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace('key: custom-protocol', 'key: dev'),
+      ),
+    ).toThrow(/distinct Swatinem\/rust-cache keys/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          '      - name: Download frontend dist artifact\n        uses: actions/download-artifact@v8\n        with:\n          name: frontend-dist\n          path: dist\n',
+          '',
+        ),
+      ),
+    ).toThrow(/download frontend-dist/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          '      - name: Run Clippy (custom-protocol)\n        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings\n      - name: Run tests (custom-protocol)\n        run: cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol\n',
+          '      - name: Run Clippy (custom-protocol)\n        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings\n',
+        ),
+      ),
+    ).toThrow(/custom-protocol clippy and test/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          '      - name: Install Tauri v2 Linux dependencies\n        uses: ./.github/actions/setup-tauri-linux-deps\n',
+          '',
+        ),
+      ),
+    ).toThrow(/setup-tauri-linux-deps/);
+    expect(() =>
+      validateCiWorkflow(
+        validCiYaml.replace(
+          '      - name: Rust cache\n        uses: Swatinem/rust-cache@v2\n        with:\n          workspaces: src-tauri -> target\n          key: custom-protocol\n',
+          '      - name: Placeholder\n        run: mkdir -p dist\n      - name: Rust cache\n        uses: Swatinem/rust-cache@v2\n        with:\n          workspaces: src-tauri -> target\n          key: custom-protocol\n',
+        ),
+      ),
+    ).toThrow(/must not use mkdir -p dist/);
   });
 
   it('WiX upgradeCode導出・LICENSE著作権抽出・Cargo配列抽出ヘルパーが正しく動作し異常系を検出する', () => {

@@ -1878,15 +1878,175 @@ jobs:
         }
     }
 
+    fn validate_embedded_frontend_assets(
+        expects_disk_assets: bool,
+        requires_index_html: bool,
+        csp_enabled: bool,
+        disk_assets: &std::collections::BTreeMap<String, Vec<u8>>,
+        embedded_assets: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
+        if expects_disk_assets && disk_assets.is_empty() {
+            return Err(
+                "frontendDist on disk must not be empty when running custom-protocol embedded asset verification (run `npm run build` before `cargo test --features tauri/custom-protocol`)"
+                    .to_string(),
+            );
+        }
+
+        if requires_index_html && !disk_assets.contains_key("/index.html") {
+            let found_keys: Vec<&str> = disk_assets.keys().map(String::as_str).collect();
+            return Err(format!(
+                "frontendDist directory is missing required /index.html asset (found: {found_keys:?})"
+            ));
+        }
+
+        let missing_keys: Vec<&str> = disk_assets
+            .keys()
+            .filter(|key| !embedded_assets.contains_key(*key))
+            .map(String::as_str)
+            .collect();
+        let unexpected_keys: Vec<&str> = embedded_assets
+            .keys()
+            .filter(|key| !disk_assets.contains_key(*key))
+            .map(String::as_str)
+            .collect();
+        if !missing_keys.is_empty() || !unexpected_keys.is_empty() {
+            return Err(format!(
+                "embedded asset keys must exactly match frontendDist files on disk (missing={missing_keys:?}, unexpected={unexpected_keys:?})"
+            ));
+        }
+
+        if requires_index_html && !embedded_assets.contains_key("/index.html") {
+            return Err("embedded assets are missing required /index.html asset".to_string());
+        }
+
+        for (key, expected_bytes) in disk_assets {
+            let actual_bytes = embedded_assets
+                .get(key)
+                .ok_or_else(|| format!("embedded asset missing for key: {key}"))?;
+            let is_html = std::path::Path::new(key)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+            if csp_enabled && is_html {
+                if actual_bytes.is_empty() && !expected_bytes.is_empty() {
+                    return Err(format!(
+                        "CSP-transformed embedded HTML asset is unexpectedly empty for {key}"
+                    ));
+                }
+            } else if actual_bytes != expected_bytes {
+                return Err(format!(
+                    "embedded asset bytes mismatch for {key} (expected={} bytes, actual={} bytes)",
+                    expected_bytes.len(),
+                    actual_bytes.len()
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn embedded_frontend_asset_validator_rejects_empty_dist_missing_index_and_drift() {
+        use std::collections::BTreeMap;
+
+        let valid_disk = BTreeMap::from([
+            ("/index.html".to_string(), b"<html></html>".to_vec()),
+            ("/assets/app.js".to_string(), b"console.log(1);".to_vec()),
+        ]);
+        let valid_embedded = valid_disk.clone();
+
+        // 正常一致（ディレクトリモード / CSP 無効）
+        assert!(
+            validate_embedded_frontend_assets(true, true, false, &valid_disk, &valid_embedded)
+                .is_ok()
+        );
+
+        // 空 dist/（0 件）は expects_disk_assets=true の場合に誤通過せず失敗すること
+        let empty = BTreeMap::new();
+        assert!(
+            validate_embedded_frontend_assets(true, true, false, &empty, &empty)
+                .unwrap_err()
+                .contains("must not be empty")
+        );
+        assert!(
+            validate_embedded_frontend_assets(true, false, false, &empty, &empty)
+                .unwrap_err()
+                .contains("must not be empty")
+        );
+
+        // FrontendDist::Url / None 相当（expects_disk_assets=false）では空同士を許容
+        assert!(validate_embedded_frontend_assets(false, false, false, &empty, &empty).is_ok());
+
+        // FrontendDist::Directory 時の /index.html 欠落は失敗すること
+        let no_index =
+            BTreeMap::from([("/assets/app.js".to_string(), b"console.log(1);".to_vec())]);
+        assert!(
+            validate_embedded_frontend_assets(true, true, false, &no_index, &no_index)
+                .unwrap_err()
+                .contains("/index.html")
+        );
+
+        // 埋め込み側の欠落キー・余分なキーを検出すること
+        let missing_asset =
+            BTreeMap::from([("/index.html".to_string(), b"<html></html>".to_vec())]);
+        assert!(
+            validate_embedded_frontend_assets(true, true, false, &valid_disk, &missing_asset)
+                .unwrap_err()
+                .contains("missing=[\"/assets/app.js\"]")
+        );
+        let mut extra_asset = valid_embedded.clone();
+        extra_asset.insert("/assets/stale.js".to_string(), b"stale".to_vec());
+        assert!(
+            validate_embedded_frontend_assets(true, true, false, &valid_disk, &extra_asset)
+                .unwrap_err()
+                .contains("unexpected=[\"/assets/stale.js\"]")
+        );
+
+        // バイト不一致（CSP 無効 HTML / JS、および CSP 有効 JS）を検出すること
+        let mut modified_html = valid_embedded.clone();
+        modified_html.insert("/index.html".to_string(), b"<html>modified</html>".to_vec());
+        assert!(
+            validate_embedded_frontend_assets(true, true, false, &valid_disk, &modified_html)
+                .unwrap_err()
+                .contains("bytes mismatch for /index.html")
+        );
+
+        let mut modified_js = valid_embedded.clone();
+        modified_js.insert("/assets/app.js".to_string(), b"console.log(2);".to_vec());
+        assert!(
+            validate_embedded_frontend_assets(true, true, false, &valid_disk, &modified_js)
+                .unwrap_err()
+                .contains("bytes mismatch for /assets/app.js")
+        );
+        assert!(
+            validate_embedded_frontend_assets(true, true, true, &valid_disk, &modified_js)
+                .unwrap_err()
+                .contains("bytes mismatch for /assets/app.js")
+        );
+
+        // CSP 有効時は変換後 HTML が非空であれば許容し、空 HTML（元が非空）は拒否すること
+        assert!(
+            validate_embedded_frontend_assets(true, true, true, &valid_disk, &modified_html)
+                .is_ok()
+        );
+        let mut empty_html = valid_embedded.clone();
+        empty_html.insert("/index.html".to_string(), Vec::new());
+        assert!(
+            validate_embedded_frontend_assets(true, true, true, &valid_disk, &empty_html)
+                .unwrap_err()
+                .contains("unexpectedly empty")
+        );
+    }
+
     #[cfg(not(dev))]
     #[test]
     fn embedded_frontend_assets_match_frontend_dist_files_on_disk() {
         use std::collections::BTreeMap;
-        use std::path::{Path, PathBuf};
+        use std::path::Path;
         use tauri::utils::assets::AssetKey;
         use tauri::utils::config::FrontendDist;
 
-        fn collect_disk_assets(prefix: &Path, dir: &Path, out: &mut BTreeMap<String, PathBuf>) {
+        fn collect_disk_assets(prefix: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
             for entry in std::fs::read_dir(dir).expect("dist directory should be readable") {
                 let entry = entry.expect("dist directory entry should be readable");
                 let path = entry.path();
@@ -1898,7 +2058,13 @@ jobs:
                         .strip_prefix(prefix)
                         .expect("dist asset must reside under frontendDist prefix");
                     let key: String = AssetKey::from(rel).into();
-                    out.insert(key, path);
+                    let bytes = std::fs::read(&path)
+                        .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+                    assert!(
+                        out.insert(key.clone(), bytes).is_none(),
+                        "duplicate frontendDist asset key detected: {key} ({})",
+                        path.display()
+                    );
                 }
             }
         }
@@ -1907,7 +2073,8 @@ jobs:
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut disk_assets = BTreeMap::new();
 
-        match &context.config().build.frontend_dist {
+        let (expects_disk_assets, requires_index_html) = match &context.config().build.frontend_dist
+        {
             Some(FrontendDist::Directory(dir)) => {
                 let root = if dir.is_absolute() {
                     dir.clone()
@@ -1915,6 +2082,7 @@ jobs:
                     manifest_dir.join(dir)
                 };
                 collect_disk_assets(&root, &root, &mut disk_assets);
+                (true, true)
             }
             Some(FrontendDist::Files(files)) => {
                 for file in files {
@@ -1933,42 +2101,44 @@ jobs:
                             .strip_prefix(prefix)
                             .expect("frontendDist file should reside under its parent");
                         let key: String = AssetKey::from(rel).into();
-                        disk_assets.insert(key, full_path);
+                        let bytes = std::fs::read(&full_path).unwrap_or_else(|err| {
+                            panic!("failed to read {}: {err}", full_path.display())
+                        });
+                        assert!(
+                            disk_assets.insert(key.clone(), bytes).is_none(),
+                            "duplicate frontendDist asset key detected: {key} ({})",
+                            full_path.display()
+                        );
                     }
                 }
+                (!files.is_empty(), false)
             }
-            Some(FrontendDist::Url(_)) | None => {}
+            Some(FrontendDist::Url(_)) | None => (false, false),
             other => panic!("unsupported FrontendDist variant: {other:?}"),
-        }
+        };
 
-        let embedded_keys: HashSet<String> = context
-            .assets()
-            .iter()
-            .map(|(key, _)| key.into_owned())
-            .collect();
-        let disk_keys: HashSet<String> = disk_assets.keys().cloned().collect();
-        assert_eq!(
-            embedded_keys, disk_keys,
-            "embedded asset keys must exactly match frontendDist files on disk"
-        );
-
-        let csp_enabled = context.config().app.security.csp.is_some();
-        for (key, disk_path) in disk_assets {
+        let mut embedded_assets = BTreeMap::new();
+        for (raw_key, _) in context.assets().iter() {
+            let key = raw_key.into_owned();
             let embedded = context
                 .assets()
                 .get(&AssetKey::from(key.as_str()))
                 .unwrap_or_else(|| panic!("embedded asset missing for key: {key}"));
-            let is_html = disk_path.extension().and_then(|ext| ext.to_str()) == Some("html");
-            if !csp_enabled || !is_html {
-                let expected_bytes = std::fs::read(&disk_path)
-                    .unwrap_or_else(|err| panic!("failed to read {}: {err}", disk_path.display()));
-                assert_eq!(
-                    embedded.as_ref(),
-                    expected_bytes.as_slice(),
-                    "embedded asset bytes mismatch for {key} ({})",
-                    disk_path.display()
-                );
-            }
+            assert!(
+                embedded_assets
+                    .insert(key.clone(), embedded.as_ref().to_vec())
+                    .is_none(),
+                "duplicate embedded asset key detected: {key}"
+            );
         }
+
+        validate_embedded_frontend_assets(
+            expects_disk_assets,
+            requires_index_html,
+            context.config().app.security.csp.is_some(),
+            &disk_assets,
+            &embedded_assets,
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
     }
 }

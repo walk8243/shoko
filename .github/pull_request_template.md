@@ -22,6 +22,8 @@ Closes #
 4. `cargo fmt --manifest-path src-tauri/Cargo.toml --check`
 5. `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
 6. `cargo test --manifest-path src-tauri/Cargo.toml`
+7. `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings`
+8. `cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol`
 
 ## 影響範囲・レビュー観点 / 特記事項
 - **影響範囲**: <変更が影響するモジュール・機能>

@@ -125,30 +125,35 @@ npm run version:check
 ```
 
 ### Rust / Tauri バックエンド（`src-tauri`）
-※ `cargo clippy` / `cargo test` は `frontendDist`（`dist/`）を参照するため、事前に `npm run build`（または `mkdir -p dist`）を実行してください。
+※ 通常（`dev`）モードの `cargo clippy` / `cargo test` は `npm run build` または `mkdir -p dist` で実行可能です。`--features tauri/custom-protocol` 付きのコマンドは実 `dist/` 成果物の埋め込みを検証するため、事前に `npm run build` を実行してください。
 
 ```bash
 # フォーマットチェック（自動整形は --check を外して実行）
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
-# Clippy 静的解析（警告をエラー扱い）
+# Clippy 静的解析（通常 dev モード・警告をエラー扱い）
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
-# Rust ユニットテストを実行
+# Rust ユニットテストを実行（通常 dev モード）
 cargo test --manifest-path src-tauri/Cargo.toml
+
+# 本番アセット埋め込み結合検証（事前に npm run build が必要）
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
 ```
 
 ## CI（継続的インテグレーション）
-`main` ブランチへの push および `main` 向け Pull Request の作成・更新時に、GitHub Actions（`.github/workflows/ci.yml`）が以下の 2 ジョブを並列で自動実行します。
+`main` ブランチへの push および `main` 向け Pull Request の作成・更新時に、GitHub Actions（`.github/workflows/ci.yml`）が以下の 3 ジョブを自動実行します（Frontend / Rust 単体の 2 ジョブが並列で走り、両方の通過後に結合検証ジョブが実行されます）。
 
-- **`Frontend (Lint, Test, Build)`**: `npm ci` → `npm run check` → `npm test` → `npm run build`
-- **`Rust (fmt, clippy, test)`**: `cargo fmt --manifest-path src-tauri/Cargo.toml --check` → `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` → `cargo test --manifest-path src-tauri/Cargo.toml`
+- **`Frontend (Lint, Test, Build)`**: `npm ci` → `npm run check` → `npm test` → `npm run build` → `dist/` Artifact（`frontend-dist`）アップロード
+- **`Rust (fmt, clippy, test)`**: `cargo fmt --manifest-path src-tauri/Cargo.toml --check` → 空 `dist/` プレースホルダー（`mkdir -p dist`）→ `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` → `cargo test --manifest-path src-tauri/Cargo.toml`
+- **`Integration (custom-protocol, dist)`**: `frontend` / `rust` 完了後に `frontend-dist` Artifact を `dist/` へ展開 → `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features tauri/custom-protocol -- -D warnings` → `cargo test --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol`
 
 ### main ブランチ保護とマージ運用（Protect main）
 デフォルトブランチ（`main`）は GitHub Repository Ruleset **`Protect main`**（管理者を含めバイパスなし: `bypass_actors: []`）およびリポジトリ設定により、以下のポリシーで運用されています。
 
 - **禁止操作**: ブランチ削除禁止（`deletion`）・force push 禁止（`non_fast_forward`）・直 push 禁止（Pull Request 経由必須）
-- **必須ステータスチェック**: 上記 CI 2 ジョブ（`Frontend (Lint, Test, Build)` / `Rust (fmt, clippy, test)`）の通過が必須（マージ前の最新 `main` 追従強制 `strict_required_status_checks_policy` は無効）
+- **必須ステータスチェック**: 上記 CI 3 ジョブ（`Frontend (Lint, Test, Build)` / `Rust (fmt, clippy, test)` / `Integration (custom-protocol, dist)`）の通過が必須（マージ前の最新 `main` 追従強制 `strict_required_status_checks_policy` は無効）
 - **レビュー・承認設定**: 個人開発での自己 PR マージを阻害しないよう、必須承認レビュー数は `0`（`required_approving_review_count: 0`）、帰属不明コミット混入時の追加承認要求も無効（`require_extra_approval_for_unattributed_changes: false`）
 - **マージ方式**: Ruleset（`allowed_merge_methods: ["merge"]`）およびリポジトリ設定ともに **Merge commit（`Create a merge commit`）のみ許可**（Squash merge・Rebase merge は無効、マージ後のブランチ自動削除は有効）
 
