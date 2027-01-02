@@ -21,7 +21,8 @@
     "tauri": "tauri",
     "dev:app": "tauri dev",
     "build:app": "tauri build",
-    "icons:generate": "node scripts/generate-icons.mjs"
+    "icons:generate": "node scripts/generate-icons.mjs",
+    "version:bump": "node scripts/bump-version.mjs"
   },
   "repository": {
     "type": "git",

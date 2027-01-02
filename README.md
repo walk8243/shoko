@@ -115,6 +115,10 @@ npm run preview
 
 # アプリアイコン・ブラウザ用アイコンを一括再生成（assets/ から生成）
 npm run icons:generate
+
+# 全 5 マニフェストのアプリバージョンを一括更新・整合検証（x.y.z または major / minor / patch、事前確認は --dry-run）
+npm run version:bump -- 1.1.0
+npm run version:bump -- patch --dry-run
 ```
 
 ### Rust / Tauri バックエンド（`src-tauri`）
@@ -157,7 +161,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 GitHub Actions の `Release` ワークフローを手動実行（または `gh workflow run release.yml`）すると、GitHub Release は作成せず、全 4 ターゲットのビルドを実行して **GitHub Actions Artifacts**（`shoko-windows-x64` / `shoko-macos-arm64` / `shoko-macos-x64` / `shoko-linux-x64`）にパッケージを保存します。
 
 ### バージョンリリース手順（`v*` タグ）
-1. 全マニフェスト（`package.json`・`package-lock.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml`・`src-tauri/Cargo.lock`）のバージョンを同一の SemVer（例: `1.1.0`）に更新して `main` へマージ
+1. `npm run version:bump -- <バージョン>`（例: `npm run version:bump -- 1.1.0` または `npm run version:bump -- minor`、事前確認は `--dry-run`）を実行して全 5 マニフェスト（`package.json`・`package-lock.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml`・`src-tauri/Cargo.lock`）を同一の SemVer に一括更新し、Pull Request 経由で `main` へマージ
 2. 対象コミットに `v<バージョン>` タグ（例: `v1.1.0`）を作成して push（`git tag v1.1.0 && git push origin v1.1.0`）
 3. `prepare` ジョブでタグ名とマニフェストバージョンの一致検証および単一の **Draft（下書き）GitHub Release** 作成が行われ、`build` ジョブで全 4 ターゲットの成果物が添付される
 4. GitHub Releases 画面で添付ファイルと自動生成されたリリースノートを確認し、手動で **Publish release** を実行して公開する
