@@ -1,6 +1,6 @@
 [package]
 name = "shoko"
-version = "1.0.0"
+version = "1.1.0"
 description = "将皇（しょうこう）は、シンプルで使いやすいデスクトップ将棋アプリケーションです。オフラインで動作する軽量な将棋アプリとして、初心者から上級者まで幅広いユーザーに対応します。"
 authors = ["walk8243 <walk8243@gmail.com>"]
 license = "MIT"
