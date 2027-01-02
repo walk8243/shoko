@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,10 @@ const ROOT_DIR = path.resolve(TEST_DIR, '..');
 interface PackageManifest {
   readonly name: string;
   readonly version: string;
+  readonly description?: string;
+  readonly author?: string;
+  readonly license?: string;
+  readonly homepage?: string;
   readonly engines?: {
     readonly node?: string;
     readonly npm?: string;
@@ -35,9 +40,44 @@ interface PackageLockManifest {
   >;
 }
 
+interface TauriWixConfig {
+  readonly language?:
+    | string
+    | readonly string[]
+    | Readonly<Record<string, unknown>>;
+  readonly upgradeCode?: string;
+}
+
+interface TauriNsisConfig {
+  readonly languages?: readonly string[];
+  readonly displayLanguageSelector?: boolean;
+}
+
+interface TauriBundleWindowsConfig {
+  readonly wix?: TauriWixConfig;
+  readonly nsis?: TauriNsisConfig;
+}
+
+interface TauriBundleConfig {
+  readonly active?: boolean;
+  readonly targets?: string | readonly string[];
+  readonly publisher?: string;
+  readonly homepage?: string;
+  readonly copyright?: string;
+  readonly category?: string;
+  readonly shortDescription?: string;
+  readonly longDescription?: string;
+  readonly license?: string;
+  readonly licenseFile?: string;
+  readonly icon?: readonly string[];
+  readonly windows?: TauriBundleWindowsConfig;
+}
+
 interface TauriConfigManifest {
   readonly productName: string;
   readonly version: string;
+  readonly identifier: string;
+  readonly bundle?: TauriBundleConfig;
 }
 
 interface CiSetupNodeStep {
@@ -81,6 +121,103 @@ function extractCargoPackageStringField(
   }
 
   throw new Error(`Cargo.toml [package] section missing field "${fieldName}"`);
+}
+
+function extractCargoPackageStringArrayField(
+  cargoToml: string,
+  fieldName: string,
+): readonly string[] {
+  let inPackageSection = false;
+  const escapedField = fieldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const fieldPattern = new RegExp(`^${escapedField}\\s*=\\s*\\[(.*)\\]\\s*$`);
+
+  for (const rawLine of cargoToml.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.length === 0 || line.startsWith('#')) {
+      continue;
+    }
+    if (line.startsWith('[')) {
+      inPackageSection = line === '[package]';
+      continue;
+    }
+    if (!inPackageSection) {
+      continue;
+    }
+    const match = fieldPattern.exec(line);
+    const body = match?.[1];
+    if (body === undefined) {
+      continue;
+    }
+    const trimmedBody = body.trim();
+    if (trimmedBody.length === 0) {
+      return [];
+    }
+    const items: string[] = [];
+    for (const part of trimmedBody.split(',')) {
+      const token = part.trim();
+      if (token.length === 0) {
+        continue;
+      }
+      const itemMatch = /^"([^"]*)"$/.exec(token);
+      if (itemMatch?.[1] === undefined) {
+        throw new Error(
+          `Cargo.toml [package].${fieldName} contains non-string entry: ${token}`,
+        );
+      }
+      items.push(itemMatch[1]);
+    }
+    return items;
+  }
+
+  throw new Error(
+    `Cargo.toml [package] section missing array field "${fieldName}"`,
+  );
+}
+
+function extractLicenseCopyrightLine(licenseText: string): string {
+  const matches = licenseText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^Copyright\s+\(c\)\s+\S+/.test(line));
+  if (matches.length !== 1) {
+    throw new Error(
+      `Expected exactly 1 Copyright line in LICENSE, found ${matches.length}`,
+    );
+  }
+  const line = matches[0];
+  if (line === undefined) {
+    throw new Error('LICENSE Copyright line is missing');
+  }
+  return line;
+}
+
+const DNS_NAMESPACE_UUID = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
+
+function deriveTauriDefaultWixUpgradeCode(productName: string): string {
+  const namespaceHex = DNS_NAMESPACE_UUID.replace(/-/g, '');
+  const namespaceBytes = Buffer.from(namespaceHex, 'hex');
+  const nameBytes = Buffer.from(`${productName}.exe.app.x64`, 'utf8');
+  const hash = createHash('sha1')
+    .update(namespaceBytes)
+    .update(nameBytes)
+    .digest();
+  const bytes = Buffer.from(hash.subarray(0, 16));
+  // RFC 4122 UUIDv5 version (0x50) and variant (0x80)
+  const b6 = bytes[6];
+  const b8 = bytes[8];
+  if (b6 === undefined || b8 === undefined) {
+    throw new Error('Failed to compute UUIDv5 bytes');
+  }
+  bytes[6] = (b6 & 0x0f) | 0x50;
+  bytes[8] = (b8 & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join('-');
 }
 
 function extractCargoLockPackageVersion(
@@ -243,9 +380,15 @@ interface ReleaseMatrixTarget {
   readonly label: string;
   readonly runsOn: string;
   readonly rustTarget: string;
+  readonly expectedBundles?: string | undefined;
+  readonly artifactGlobLines: readonly string[];
 }
 
-const REQUIRED_RELEASE_TARGETS: readonly ReleaseMatrixTarget[] = [
+const REQUIRED_RELEASE_TARGETS: readonly {
+  readonly label: string;
+  readonly runsOn: string;
+  readonly rustTarget: string;
+}[] = [
   {
     label: 'windows-x64',
     runsOn: 'windows-latest',
@@ -291,7 +434,14 @@ function extractReleaseMatrixTargets(
 
   let includeIndent: number | undefined;
   let itemIndent: number | undefined;
-  let current: { label?: string; runsOn?: string; rustTarget?: string } = {};
+  let artifactGlobIndent: number | undefined;
+  let current: {
+    label?: string;
+    runsOn?: string;
+    rustTarget?: string;
+    expectedBundles?: string;
+    artifactGlobLines: string[];
+  } = { artifactGlobLines: [] };
 
   const flushItem = () => {
     if (
@@ -312,9 +462,12 @@ function extractReleaseMatrixTargets(
         label: current.label,
         runsOn: current.runsOn,
         rustTarget: current.rustTarget,
+        expectedBundles: current.expectedBundles,
+        artifactGlobLines: current.artifactGlobLines,
       });
     }
-    current = {};
+    current = { artifactGlobLines: [] };
+    artifactGlobIndent = undefined;
   };
 
   for (const rawLine of lines) {
@@ -338,6 +491,12 @@ function extractReleaseMatrixTargets(
       continue;
     }
 
+    if (artifactGlobIndent !== undefined && indent > artifactGlobIndent) {
+      current.artifactGlobLines.push(stripYamlScalarValue(trimmed));
+      continue;
+    }
+    artifactGlobIndent = undefined;
+
     if (trimmed.startsWith('- ')) {
       if (itemIndent === undefined || indent === itemIndent) {
         flushItem();
@@ -354,6 +513,14 @@ function extractReleaseMatrixTargets(
         const targetMatch = /^rust_target:\s*(.+)$/.exec(inlineEntry);
         if (targetMatch?.[1] !== undefined) {
           current.rustTarget = stripYamlScalarValue(targetMatch[1]);
+        }
+        const expectedBundlesMatch = /^expected_bundles:\s*(.+)$/.exec(
+          inlineEntry,
+        );
+        if (expectedBundlesMatch?.[1] !== undefined) {
+          current.expectedBundles = stripYamlScalarValue(
+            expectedBundlesMatch[1],
+          );
         }
       }
       continue;
@@ -372,6 +539,24 @@ function extractReleaseMatrixTargets(
       if (targetMatch?.[1] !== undefined) {
         current.rustTarget = stripYamlScalarValue(targetMatch[1]);
       }
+      const expectedBundlesMatch = /^expected_bundles:\s*(.+)$/.exec(trimmed);
+      if (expectedBundlesMatch?.[1] !== undefined) {
+        current.expectedBundles = stripYamlScalarValue(expectedBundlesMatch[1]);
+      }
+      const artifactGlobMatch = /^artifact_glob:\s*(.*)$/.exec(trimmed);
+      if (artifactGlobMatch?.[1] !== undefined) {
+        const value = artifactGlobMatch[1].trim();
+        if (
+          value === '|' ||
+          value === '|-' ||
+          value === '>' ||
+          value === '>-'
+        ) {
+          artifactGlobIndent = indent;
+        } else if (value.length > 0) {
+          current.artifactGlobLines.push(stripYamlScalarValue(value));
+        }
+      }
     }
   }
   flushItem();
@@ -379,7 +564,10 @@ function extractReleaseMatrixTargets(
   return targets;
 }
 
-function validateReleaseWorkflow(releaseYaml: string): void {
+function validateReleaseWorkflow(
+  releaseYaml: string,
+  expectedWindowsWixLocale = 'ja-JP',
+): void {
   const lines = releaseYaml.split(/\r?\n/);
 
   // 1. on.push.tags に v* が含まれ、かつ on.workflow_dispatch が定義されていること
@@ -511,6 +699,51 @@ function validateReleaseWorkflow(releaseYaml: string): void {
   ) {
     throw new Error(
       `release.yml build matrix targets mismatch: got [${actualKeys.join(', ')}]`,
+    );
+  }
+
+  // 3b. windows-x64 の MSI ロケール付き検証・artifact_glob 厳密化
+  const windowsTarget = targets.find((t) => t.label === 'windows-x64');
+  if (windowsTarget === undefined) {
+    throw new Error('release.yml must define windows-x64 target');
+  }
+  const expectedMsiSpec = `msi:_${expectedWindowsWixLocale}.msi`;
+  const bundleSpecs = (windowsTarget.expectedBundles ?? '')
+    .split(',')
+    .map((spec) => spec.trim())
+    .filter(Boolean);
+  if (bundleSpecs.length === 0) {
+    throw new Error(
+      'release.yml windows-x64 target must declare expected_bundles',
+    );
+  }
+  const msiSpecs = bundleSpecs.filter((spec) => spec.startsWith('msi:'));
+  if (msiSpecs.length !== 1 || msiSpecs[0] !== expectedMsiSpec) {
+    throw new Error(
+      `release.yml windows-x64 expected_bundles must require only "${expectedMsiSpec}", got [${msiSpecs.join(', ')}]`,
+    );
+  }
+  if (!bundleSpecs.includes('nsis:-setup.exe')) {
+    throw new Error(
+      'release.yml windows-x64 expected_bundles must include "nsis:-setup.exe"',
+    );
+  }
+  const expectedMsiGlob = `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*_${expectedWindowsWixLocale}.msi`;
+  const expectedNsisGlob =
+    'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe';
+  if (windowsTarget.artifactGlobLines.some((line) => line.endsWith('/*.msi'))) {
+    throw new Error(
+      'release.yml windows-x64 artifact_glob must not use unlocalized wildcard "*.msi"',
+    );
+  }
+  if (!windowsTarget.artifactGlobLines.includes(expectedMsiGlob)) {
+    throw new Error(
+      `release.yml windows-x64 artifact_glob must include "${expectedMsiGlob}"`,
+    );
+  }
+  if (!windowsTarget.artifactGlobLines.includes(expectedNsisGlob)) {
+    throw new Error(
+      `release.yml windows-x64 artifact_glob must include "${expectedNsisGlob}"`,
     );
   }
 
@@ -825,6 +1058,119 @@ describe('プロジェクト横断メタデータ・Node環境定義の整合性
       validateReleaseWorkflow(readUtf8('.github/workflows/release.yml')),
     ).not.toThrow();
   });
+
+  it('Tauriバンドルメタデータ・Windows日本語インストーラー設定が主要マニフェスト・LICENSE・release.yml・README.mdと整合している', () => {
+    const packageJson = JSON.parse(readUtf8('package.json')) as PackageManifest;
+    const tauriConf = JSON.parse(
+      readUtf8('src-tauri/tauri.conf.json'),
+    ) as TauriConfigManifest;
+    const cargoToml = readUtf8('src-tauri/Cargo.toml');
+    const licenseText = readUtf8('LICENSE');
+    const releaseYaml = readUtf8('.github/workflows/release.yml');
+    const readme = readUtf8('README.md');
+
+    const bundle = tauriConf.bundle;
+    expect(bundle).toBeDefined();
+    if (bundle === undefined) {
+      throw new Error('src-tauri/tauri.conf.json bundle section is missing');
+    }
+
+    expect(bundle.active).toBe(true);
+    expect(bundle.targets).toBe('all');
+
+    const identifierOrg = tauriConf.identifier.split('.')[1];
+    expect(identifierOrg).toBe('walk8243');
+    expect(bundle.publisher).toBe(identifierOrg);
+    expect(packageJson.author).toContain(bundle.publisher ?? '');
+    const cargoAuthors = extractCargoPackageStringArrayField(
+      cargoToml,
+      'authors',
+    );
+    expect(
+      cargoAuthors.some((author) => author.includes(bundle.publisher ?? '')),
+    ).toBe(true);
+
+    const cargoRepository = extractCargoPackageStringField(
+      cargoToml,
+      'repository',
+    );
+    expect(bundle.homepage).toBe(cargoRepository);
+    expect(packageJson.homepage?.replace(/#.*$/, '')).toBe(bundle.homepage);
+
+    expect(bundle.copyright).toBe(extractLicenseCopyrightLine(licenseText));
+    expect(bundle.category).toBe('BoardGame');
+
+    const shortDescription = bundle.shortDescription;
+    expect(shortDescription).toBeDefined();
+    if (shortDescription === undefined) {
+      throw new Error('bundle.shortDescription is missing');
+    }
+    expect(shortDescription.trim()).toBe(shortDescription);
+    expect(shortDescription.length).toBeGreaterThan(0);
+    expect(shortDescription.length).toBeLessThanOrEqual(80);
+    expect(shortDescription).not.toMatch(/[\r\n]/);
+    expect(shortDescription).not.toMatch(/[。. ]$/);
+
+    const cargoDescription = extractCargoPackageStringField(
+      cargoToml,
+      'description',
+    );
+    expect(bundle.longDescription).toBe(packageJson.description);
+    expect(bundle.longDescription).toBe(cargoDescription);
+
+    const cargoLicense = extractCargoPackageStringField(cargoToml, 'license');
+    expect(bundle.license).toBe('MIT');
+    expect(bundle.license).toBe(packageJson.license);
+    expect(bundle.license).toBe(cargoLicense);
+    expect(licenseText.startsWith('MIT License')).toBe(true);
+
+    expect(bundle.licenseFile).toBe('../LICENSE');
+    const resolvedLicensePath = path.resolve(
+      ROOT_DIR,
+      'src-tauri',
+      bundle.licenseFile ?? '',
+    );
+    expect(resolvedLicensePath).toBe(path.join(ROOT_DIR, 'LICENSE'));
+    const licenseStat = fs.statSync(resolvedLicensePath);
+    expect(licenseStat.isFile()).toBe(true);
+    expect(licenseStat.size).toBeGreaterThan(0);
+    // WiX RTF変換での文字化けを防ぐため、LICENSEは7-bit ASCII（印字可能文字+改行/タブ）のみで構成されること
+    const licenseBytes = fs.readFileSync(resolvedLicensePath);
+    expect(
+      licenseBytes.every(
+        (byte) =>
+          byte === 0x09 ||
+          byte === 0x0a ||
+          byte === 0x0d ||
+          (byte >= 0x20 && byte <= 0x7e),
+      ),
+    ).toBe(true);
+
+    const wix = bundle.windows?.wix;
+    expect(wix).toBeDefined();
+    expect(wix?.language).toBe('ja-JP');
+    expect(wix?.upgradeCode).toBe('2304231c-c1bb-57cb-aaf6-e4752e79090f');
+    expect(wix?.upgradeCode).toBe(
+      deriveTauriDefaultWixUpgradeCode(tauriConf.productName),
+    );
+
+    const nsis = bundle.windows?.nsis;
+    expect(nsis).toBeDefined();
+    expect(nsis?.languages).toEqual(['Japanese']);
+    expect(nsis?.displayLanguageSelector ?? false).toBe(false);
+
+    expect(() => validateReleaseWorkflow(releaseYaml, 'ja-JP')).not.toThrow();
+
+    const windowsReadmeLines = readme
+      .split(/\r?\n/)
+      .filter((line) => line.includes('Windows (x64)'));
+    expect(windowsReadmeLines.length).toBeGreaterThanOrEqual(1);
+    for (const line of windowsReadmeLines) {
+      expect(line).toContain('`_ja-JP.msi`');
+      expect(line).not.toContain('`.msi`');
+      expect(line).not.toContain('_en-US.msi');
+    }
+  });
 });
 
 describe('ドリフト検出ヘルパーの単体テスト', () => {
@@ -967,6 +1313,10 @@ jobs:
           - label: windows-x64
             runs_on: windows-latest
             rust_target: x86_64-pc-windows-msvc
+            expected_bundles: msi:_ja-JP.msi,nsis:-setup.exe
+            artifact_glob: |
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*_ja-JP.msi
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
           - label: macos-arm64
             runs_on: macos-latest
             rust_target: aarch64-apple-darwin
@@ -1105,5 +1455,82 @@ jobs:
         ),
       ),
     ).toThrow(/is_tag_release != 'true'/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'expected_bundles: msi:_ja-JP.msi,nsis:-setup.exe',
+          'expected_bundles: msi:.msi,nsis:-setup.exe',
+        ),
+      ),
+    ).toThrow(/msi:_ja-JP\.msi/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'expected_bundles: msi:_ja-JP.msi,nsis:-setup.exe',
+          'expected_bundles: msi:_en-US.msi,nsis:-setup.exe',
+        ),
+      ),
+    ).toThrow(/msi:_ja-JP\.msi/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace('bundle/msi/*_ja-JP.msi', 'bundle/msi/*.msi'),
+      ),
+    ).toThrow(/wildcard "\*\.msi"/);
+
+    expect(() =>
+      validateReleaseWorkflow(
+        validReleaseYaml.replace(
+          'expected_bundles: msi:_ja-JP.msi,nsis:-setup.exe',
+          'expected_bundles: msi:_ja-JP.msi,msi:_en-US.msi,nsis:-setup.exe',
+        ),
+      ),
+    ).toThrow(/msi:_ja-JP\.msi/);
+  });
+
+  it('WiX upgradeCode導出・LICENSE著作権抽出・Cargo配列抽出ヘルパーが正しく動作し異常系を検出する', () => {
+    expect(deriveTauriDefaultWixUpgradeCode('shoko')).toBe(
+      '2304231c-c1bb-57cb-aaf6-e4752e79090f',
+    );
+    expect(deriveTauriDefaultWixUpgradeCode('other-app')).not.toBe(
+      '2304231c-c1bb-57cb-aaf6-e4752e79090f',
+    );
+
+    expect(
+      extractLicenseCopyrightLine(
+        'MIT License\n\nCopyright (c) 2025 walk8243\n\nPermission...',
+      ),
+    ).toBe('Copyright (c) 2025 walk8243');
+    expect(() => extractLicenseCopyrightLine('MIT License\n')).toThrow(
+      /Expected exactly 1 Copyright line/,
+    );
+    expect(() =>
+      extractLicenseCopyrightLine(
+        'Copyright (c) 2025 walk8243\nCopyright (c) 2026 other\n',
+      ),
+    ).toThrow(/Expected exactly 1 Copyright line/);
+
+    const cargoToml = `
+[package]
+name = "shoko"
+authors = ["walk8243 <walk8243@gmail.com>"]
+
+[dependencies]
+authors = ["ignored"]
+`;
+    expect(extractCargoPackageStringArrayField(cargoToml, 'authors')).toEqual([
+      'walk8243 <walk8243@gmail.com>',
+    ]);
+    expect(() =>
+      extractCargoPackageStringArrayField(cargoToml, 'missing'),
+    ).toThrow(/missing array field/);
+    expect(() =>
+      extractCargoPackageStringArrayField(
+        '[package]\nauthors = [123]\n',
+        'authors',
+      ),
+    ).toThrow(/non-string entry/);
   });
 });

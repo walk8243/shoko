@@ -79,6 +79,125 @@ mod tests {
     }
 
     #[test]
+    fn tauri_bundle_config_matches_japanese_windows_installer_and_manifest_metadata() {
+        use std::path::Path;
+        use tauri::utils::config::{BundleTarget, Config, WixLanguage};
+
+        // tauri-codegen の ToTokens はランタイムバイナリ肥大化防止のため
+        // publisher / homepage / copyright / category / short_description / long_description /
+        // windows.wix / windows.nsis を None / Default に落として埋め込む。
+        // そのため tauri.conf.json を直接 Config 型へデシリアライズして全バンドル項目を検証する。
+        let parsed: Config = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json should deserialize cleanly into tauri::utils::config::Config");
+
+        assert!(parsed.bundle.active);
+        assert!(matches!(parsed.bundle.targets, BundleTarget::All));
+
+        let identifier_org = parsed.identifier.split('.').nth(1);
+        assert_eq!(identifier_org, Some("walk8243"));
+        assert_eq!(parsed.bundle.publisher.as_deref(), identifier_org);
+        assert_eq!(
+            parsed.bundle.homepage.as_deref(),
+            Some(env!("CARGO_PKG_REPOSITORY"))
+        );
+
+        let license_text = include_str!("../../LICENSE");
+        let copyright_lines: Vec<&str> = license_text
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("Copyright (c) "))
+            .collect();
+        assert_eq!(copyright_lines.len(), 1);
+        assert_eq!(parsed.bundle.copyright.as_deref(), Some(copyright_lines[0]));
+        assert_eq!(parsed.bundle.category.as_deref(), Some("BoardGame"));
+
+        let short_desc = parsed
+            .bundle
+            .short_description
+            .as_deref()
+            .expect("bundle.shortDescription should be set");
+        assert!(!short_desc.is_empty());
+        assert_eq!(short_desc.trim(), short_desc);
+        assert!(!short_desc.contains(['\r', '\n']));
+        assert!(short_desc.chars().count() <= 80);
+        assert!(!short_desc.ends_with(['.', '。']));
+
+        assert_eq!(
+            parsed.bundle.long_description.as_deref(),
+            Some(env!("CARGO_PKG_DESCRIPTION"))
+        );
+        assert_eq!(
+            parsed.bundle.license.as_deref(),
+            Some(env!("CARGO_PKG_LICENSE"))
+        );
+        assert_eq!(parsed.bundle.license.as_deref(), Some("MIT"));
+
+        let expected_license_rel = Path::new("../LICENSE");
+        assert_eq!(
+            parsed.bundle.license_file.as_deref(),
+            Some(expected_license_rel)
+        );
+        let license_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(expected_license_rel);
+        let license_metadata =
+            std::fs::metadata(&license_path).expect("bundle.licenseFile must exist on disk");
+        assert!(license_metadata.is_file());
+        assert!(license_metadata.len() > 0);
+        let disk_license_bytes =
+            std::fs::read(&license_path).expect("bundle.licenseFile must be readable");
+        assert_eq!(disk_license_bytes.as_slice(), license_text.as_bytes());
+        assert!(
+            disk_license_bytes
+                .iter()
+                .all(|&b| matches!(b, b'\t' | b'\n' | b'\r' | 0x20..=0x7e)),
+            "LICENSE must remain 7-bit ASCII for WiX RTF conversion"
+        );
+
+        let wix = parsed
+            .bundle
+            .windows
+            .wix
+            .as_ref()
+            .expect("bundle.windows.wix should be configured");
+        assert_eq!(wix.language, WixLanguage::One("ja-JP".to_string()));
+        assert_eq!(
+            wix.upgrade_code.map(|id| id.to_string()).as_deref(),
+            Some("2304231c-c1bb-57cb-aaf6-e4752e79090f")
+        );
+
+        let nsis = parsed
+            .bundle
+            .windows
+            .nsis
+            .as_ref()
+            .expect("bundle.windows.nsis should be configured");
+        assert_eq!(
+            nsis.languages.as_deref(),
+            Some(&["Japanese".to_string()][..])
+        );
+        assert!(!nsis.display_language_selector);
+
+        // tauri_build_context!() 側で保持されるフィールド（active / license / license_file）も整合確認する
+        let context: tauri::Context<tauri::test::MockRuntime> = tauri::tauri_build_context!();
+        let runtime_bundle = &context.config().bundle;
+        assert!(runtime_bundle.active);
+        assert_eq!(runtime_bundle.license.as_deref(), Some("MIT"));
+        assert_eq!(
+            runtime_bundle.license_file.as_deref(),
+            Some(expected_license_rel)
+        );
+
+        // release.yml と README.md が日本語 MSI (_ja-JP.msi) 検証と整合していること
+        let release_yml = include_str!("../../.github/workflows/release.yml");
+        assert!(release_yml.contains("expected_bundles: msi:_ja-JP.msi,nsis:-setup.exe"));
+        assert!(release_yml.contains("bundle/msi/*_ja-JP.msi"));
+        assert!(!release_yml.contains("expected_bundles: msi:.msi"));
+        assert!(!release_yml.contains("bundle/msi/*.msi"));
+
+        let readme = include_str!("../../README.md");
+        assert!(readme.contains("`_ja-JP.msi`"));
+    }
+
+    #[test]
     fn default_capability_enforces_least_privilege_permissions() {
         let raw = include_str!("../capabilities/default.json");
         let capability: serde_json::Value =
